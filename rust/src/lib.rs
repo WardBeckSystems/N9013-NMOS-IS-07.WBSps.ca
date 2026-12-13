@@ -4,9 +4,9 @@
 //! Why: the user asked for it (user, 2026-12-09: "all channel on lights on light and truth selection switches to
 //! become IS-07 tally events. The mic is on yes. there is signal... yes").
 //!
-//! A TALLY is one boolean (or number, or string) state with a path ("faders/FADERS 3/ON"). The XTM reports each lamp
-//! and latching key that it draws (POST /api/is07). The Tap adds what only it knows for sure (SIG: the signal on each
-//! MXL flow). Each tally is one IS-07 event source, with its flow and its sender, on this module's own NMOS node:
+//! A TALLY is one boolean (or number, or string) state with a path ("faders/3/level"). The tallies are the Tap's own:
+//! its parameter registry (params.rs) and what only it knows for sure (SIG: the signal on each MXL flow). An outside
+//! client (LOGIC, a script) can still set one with POST /api/is07 {lamps}; the XTM page no longer does (XTM #42). Each tally is one IS-07 event source, with its flow and its sender, on this module's own NMOS node:
 //!
 //! - :9013 (WBS_IS07_PORT, on each interface):
 //!   - /x-nmos/node/v1.3/: the IS-04 node: node, device, sources and flows (urn:x-nmos:format:data, application/json,
@@ -27,7 +27,8 @@
 //! parameter is a tally (from "tap") at its clean path ("faders/3/level"), with its type: a number as a number with
 //! its range and unit, an enum as string/enum with its values, a word as a string (params.rs).
 //!
-//! - GET  /api/is07[?since=rev]: {node, rev, tallies, events, wild, rx} (?since: only the tallies changed after rev).
+//! - GET  /api/is07[?since=rev][&limit=n]: {node, rev, head, more, tallies, events, wild, rx} (?since: only the tallies
+//!   changed after rev; at most 500 in one answer: while `more`, ask again with ?since=rev).
 //! - POST /api/is07: {lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}.
 //!
 //! Files:
@@ -198,30 +199,53 @@ pub fn listen() -> std::sync::mpsc::Receiver<Out> {
     rx
 }
 
+/// The most tallies in one answer of GET /api/is07. Why: the whole list (15,000 tallies) was 2-5 MB, sent again at
+/// each change and parsed on the page's main thread (XTM #42, agreed S3). Each tally is approx. 300 bytes, so a page
+/// stays under 256 kB, the flow's limit.
+pub const PAGE_MAX: usize = 500;
+
 /// GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN).
 ///
+/// The tallies come in pages of at most `limit` (max. PAGE_MAX), oldest change first. When more are left, `more` is
+/// true and `rev` is the revision of the last tally in this page: ask again with ?since=rev for the next page. When
+/// all came, `rev` is the store's revision. `head` is always the store's revision. Thus a client that asks
+/// ?since=rev each time (the face, LOGIC) gets them all, page by page.
+///
 /// Why: the face polls it. Each call also marks the face as watched (lazy SIG and WILD).
-pub fn status(since: u64) -> Value {
+pub fn status(since: u64, limit: usize) -> Value {
     let now = wbs_common::now_f64();
     let mut s = state().lock().unwrap();
     s.watched_at = now;
-    let tallies: Vec<Value> = s
-        .tallies
-        .values()
-        .filter(|t| t.rev > since)
+    let (tallies, rev, more) = page(&s.tallies, since, limit, s.rev);
+    let events: Vec<Value> = s.events.iter().map(|e| json!({"at": e.at, "path": e.path, "label": e.label, "value": e.value})).collect();
+    let (head, count, subs) = (s.rev, s.tallies.len(), wsock::CONNECTED.load(std::sync::atomic::Ordering::Relaxed));
+    drop(s);
+    json!({
+        "node": node::status(), "mqtt": mqtt::status(), "rev": rev, "head": head, "more": more, "count": count,
+        "subscribers": subs, "since": since, "tallies": tallies, "events": events, "wild": rx::wild(), "rx": rx::status(),
+    })
+}
+
+/// Gives one page of the tallies changed after `since`: (their JSON, the cursor for the next ask, more are left).
+///
+/// Why: status() answers with it. The cursor is the last tally's revision when the page is cut, else the store's
+/// `head`. A tally that changes while a client pages gets a new, higher revision, so it comes in a later page.
+fn page(tallies: &BTreeMap<String, Tally>, since: u64, limit: usize, head: u64) -> (Vec<Value>, u64, bool) {
+    let limit = limit.clamp(1, PAGE_MAX);
+    let mut newer: Vec<&Tally> = tallies.values().filter(|t| t.rev > since).collect();
+    newer.sort_unstable_by_key(|t| t.rev);
+    let more = newer.len() > limit;
+    newer.truncate(limit);
+    let rev = if more { newer.last().map(|t| t.rev).unwrap_or(head) } else { head };
+    let list = newer
+        .iter()
         .map(|t| {
             let (src, _, snd, _) = t.ids();
             json!({"path": t.path, "label": t.label, "group": t.group, "value": t.value, "type": t.event_type(),
                    "from": t.from, "at": t.at, "rev": t.rev, "source_id": src, "sender_id": snd})
         })
         .collect();
-    let events: Vec<Value> = s.events.iter().map(|e| json!({"at": e.at, "path": e.path, "label": e.label, "value": e.value})).collect();
-    let (rev, count, subs) = (s.rev, s.tallies.len(), wsock::CONNECTED.load(std::sync::atomic::Ordering::Relaxed));
-    drop(s);
-    json!({
-        "node": node::status(), "mqtt": mqtt::status(), "rev": rev, "count": count, "subscribers": subs,
-        "since": since, "tallies": tallies, "events": events, "wild": rx::wild(), "rx": rx::status(),
-    })
+    (list, rev, more)
 }
 
 /// Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a
@@ -367,5 +391,30 @@ mod tests {
     fn objects_are_not_tallies() {
         assert!(!set("o", "O", "", json!({"a": 1}), "xtm"));
         assert!(!set("", "O", "", json!(true), "xtm"));
+    }
+
+    #[test]
+    fn a_since_0_answer_is_one_page_under_256_kb() {
+        // 15,000 tallies held (the count in the 2026-12-10 HAR), with long paths and labels like the page's.
+        let mut m = BTreeMap::new();
+        for i in 0..15_000u64 {
+            let path = format!("fadersRoute/M470F fader {i}/ON SELECT LONG NAME");
+            let t = Tally { path: path.clone(), label: format!("FADERS {i} ON SELECT"), group: "FADERS".into(), value: json!(i % 2 == 0),
+                            at: 1.0, born: 1.0, from: "tap", rev: i + 1, typed: None };
+            m.insert(path, t);
+        }
+        let (list, rev, more) = page(&m, 0, usize::MAX, 15_000);
+        let bytes = serde_json::to_string(&list).unwrap().len();
+        assert!(bytes < 256 * 1024, "{bytes} bytes");
+        assert_eq!((list.len(), rev, more), (PAGE_MAX, 500, true));
+        // The client follows the cursor until all came: each tally one time.
+        let (mut since, mut seen) = (0, 0);
+        loop {
+            let (l, r, more) = page(&m, since, PAGE_MAX, 15_000);
+            seen += l.len();
+            since = r;
+            if !more { break; }
+        }
+        assert_eq!((seen, since), (15_000, 15_000));
     }
 }

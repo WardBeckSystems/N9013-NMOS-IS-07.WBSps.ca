@@ -16,15 +16,14 @@
  * - WILD: the IS-07 senders of other nodes (WebSocket, MQTT) with their state. RX takes one into TALLY IN.
  * - TALLY IN: the node's receiver: what it hears, lit while true.
  *
- * The view polls GET /api/is07?since=rev only while it shows. The face itself is never a tally ([data-is07-skip]).
+ * The view polls GET /api/is07?since=rev only while it shows (page by page while the Tap says `more`). The tallies
+ * are the Tap's own (its parameters, SIG); the page does not post its lamps (XTM #42).
  *
- * Used by: the XTM's src/views/discovery-view.ts (Is07View). It also re-exports startTally (tally.ts).
+ * Used by: the XTM's src/views/discovery-view.ts (Is07View).
  */
 
 import { shownEvery } from '../../src/modules/visible-loop';
 import { mountToolkit } from '../../src/modules/nmos';
-
-export { startTally } from './tally';
 
 /** The Tap's address. Why: the face reads and writes /api/is07 on the local Tap. */
 const DAEMON = 'http://localhost:8467';
@@ -57,7 +56,6 @@ export class Is07View {
 
   /** Draws the first module, connects the clicks, and starts the poll. Why: discovery-view.ts calls it once. */
   build(): this {
-    this.el.setAttribute('data-is07-skip', '');
     this.el.addEventListener('click', (e) => this.click(e));
     // Draw the first module at once (the rack makes the tab from it), then the Tap's answer. Later, poll only while it
     // shows.
@@ -83,25 +81,28 @@ export class Is07View {
   }
 
   /**
-   * Reads the tallies changed since the last revision, then draws.
+   * Reads the tallies changed since the last revision, then draws. The Tap answers at most 500 tallies at a time;
+   * while it says `more`, the view asks again from the revision it gave (max. 100 pages, 50,000 tallies).
    *
-   * Why: thousands of tallies exist; only the changes come in each poll. A lower revision means that the Tap started
-   * again, and the view reads all again.
+   * Why: thousands of tallies exist; only the changes come in each poll, and a whole list in one answer was 2-5 MB
+   * (XTM #42). A lower revision means that the Tap started again, and the view reads all again.
    */
   private async poll(): Promise<void> {
-    let d: any;
-    try {
-      const r = await fetch(`${DAEMON}/api/is07?since=${this.rev}`);
-      if (!r.ok) throw new Error(String(r.status));
-      d = await r.json();
-    } catch {
-      d = null;
-    }
-    if (d) {
+    let d: any = null;
+    for (let pages = 0; pages < 100; pages++) {
+      try {
+        const r = await fetch(`${DAEMON}/api/is07?since=${this.rev}`);
+        if (!r.ok) throw new Error(String(r.status));
+        d = await r.json();
+      } catch {
+        d = null;
+      }
+      if (!d) break;
       // The Tap started again: read all from the start.
-      if (d.rev < this.rev) { this.rev = 0; this.tallies.clear(); return this.poll(); }
+      if ((d.head ?? d.rev) < this.rev) { this.rev = 0; this.tallies.clear(); continue; }
       for (const t of d.tallies as Tally[]) this.tallies.set(t.path, t);
       this.rev = d.rev;
+      if (!d.more) break;
     }
     this.d = d;
     this.draw();

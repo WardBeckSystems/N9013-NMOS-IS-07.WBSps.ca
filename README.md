@@ -44,7 +44,6 @@ nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in 
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the start |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the NMOS IS-07 tab of DISCOVERY (`Is07View`) |
-| `web/tally.ts` | The page's lamp and key reporter (`startTally`; no XTM file calls it since XTM commit e74af0e) |
 | `web/is07.css` | The face's styles |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 
