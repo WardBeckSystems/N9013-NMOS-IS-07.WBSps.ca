@@ -56,6 +56,8 @@ export class Is07View {
 
   /** Draws the first module, connects the clicks, and starts the poll. Why: discovery-view.ts calls it once. */
   build(): this {
+    // The API card skips the face (it has its own; params-api-card.ts OUT).
+    this.el.setAttribute('data-is07-skip', '');
     this.el.addEventListener('click', (e) => this.click(e));
     // Draw the first module at once (the rack makes the tab from it), then the Tap's answer. Later, poll only while it
     // shows.
