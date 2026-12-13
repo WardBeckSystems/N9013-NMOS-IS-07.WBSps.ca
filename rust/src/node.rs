@@ -1,77 +1,98 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-07 module's own NMOS node on :9013 (WBS_IS07_PORT), every interface: IS-04 Node API v1.3, IS-05 Connection
-//! API v1.1, IS-07 Events API v1.0 and its WebSocket, one small HTTP/1.1 listener (a WebSocket upgrade is handed to
-//! wsock.rs on the raw socket, so it can read with a time-out and write in between).
+//! The IS-07 module's own NMOS node on :9013 (WBS_IS07_PORT), on each interface: its resources and its routes.
 //!
-//! Every tally is one source + one flow (urn:x-nmos:format:data, application/json, its event_type) + one WebSocket
-//! sender (and one MQTT sender while a broker is connected). TALLY IN is the node's one IS-07 receiver.
-//! Registered with the best registry heard (_nmos-register._tcp: resources in order, heartbeats every 5 s, a 404
-//! registers again); no registry: advertised peer to peer (_nmos-node._tcp).
+//! The node has the IS-04 Node API v1.3, the IS-05 Connection API v1.1, and the IS-07 Events API v1.0 with its
+//! WebSocket. Each tally is one source + one flow (urn:x-nmos:format:data, application/json, its event_type) + one
+//! WebSocket sender (and one MQTT sender while a broker is connected). TALLY IN is the node's one IS-07 receiver.
+//!
+//! Why it is a separate file: this file makes the node's resources and answers its requests. Other files:
+//! - http.rs: the HTTP/1.1 listener (serve()), which calls get(), patch() and post().
+//! - registrar.rs: the registration with a registry, or the advertisement peer to peer.
+//!
+//! This file re-exports serve(), mdns(), on_air() and status(), so that the other files use them as node::….
 
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::{version, Tally};
 
+pub use crate::http::serve;
+pub use crate::registrar::{mdns, on_air, status};
+
+/// The Bonjour type of an NMOS node. Why: the registrar advertises the node peer to peer with it.
 pub const NODE_TYPE: &str = "_nmos-node._tcp.local.";
-const REGISTRY_TYPES: [&str; 2] = ["_nmos-register._tcp.local.", "_nmos-registration._tcp.local."];
-const HEARTBEAT: Duration = Duration::from_secs(5);
+/// The path of the IS-07 WebSocket. Why: the senders' connection_uri and the devices list give it.
 pub const WS_PATH: &str = "/x-nmos/events/v1.0/ws";
 
+/// Gives the node's port: WBS_IS07_PORT, else 9013. Why: the listener, the resources and the devices list use it.
 pub fn port() -> u16 {
     std::env::var("WBS_IS07_PORT").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(9013)
 }
 
+/// Gives this host's IPv4 address. Why: the resources give it as the node's address.
 pub fn host() -> Ipv4Addr {
     wbs_net::host_v4()
 }
 
+/// Gives the node's base URL. Why: the hrefs of the node and its controls start with it.
 pub fn base() -> String {
     format!("http://{}:{}", host(), port())
 }
 
+/// Gives the WebSocket URI of the senders. Why: conn.rs resolves "auto" to it.
 pub fn ws_uri() -> String {
     format!("ws://{}:{}{WS_PATH}", host(), port())
 }
 
+/// Gives the node's stable id. Why: the registrar, MQTT and WILD (to skip its own senders) use it.
 pub fn node_id() -> String {
     crate::uuid(&format!("wbs-is07-node:{}", crate::host_name()))
 }
 
+/// Gives the device's stable id. Why: each source, flow, sender and receiver names its device.
 fn device_id() -> String {
     crate::uuid(&format!("wbs-is07-device:{}", crate::host_name()))
 }
 
+/// Gives the stable id of TALLY IN. Why: IS-05 and the face's pick find the receiver by it.
 pub fn receiver_id() -> String {
     crate::uuid(&format!("wbs-is07-receiver:{}", crate::host_name()))
 }
 
+/// Gives the time when the node first answered. Why: it is the version of the node.
 fn started() -> f64 {
     static T: OnceLock<f64> = OnceLock::new();
     *T.get_or_init(wbs_common::now_f64)
 }
 
-/// Senders switched off over IS-05 (master_enable false): no WebSocket / MQTT state from them.
+/// Gives the senders that IS-05 switched off (master_enable false). They send no WebSocket or MQTT state.
+///
+/// Why: conn.rs writes the set on activation; sender_on() reads it.
 pub fn disabled() -> &'static Mutex<HashSet<String>> {
     static D: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     D.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// Tells if a sender is on. Why: the sender's subscription.active shows it.
 fn enabled(sender: &str) -> bool {
     !disabled().lock().unwrap().contains(sender)
 }
 
-/// Does this source's state go out on WebSocket (mqtt false) or MQTT (its sender enabled)?
+/// Tells if this source's state goes out on WebSocket (mqtt false) or on MQTT (its sender is on).
+///
+/// Why: wsock.rs and mqtt.rs send a state only when its sender is on.
 pub fn sender_on(source_id: &str, mqtt: bool) -> bool {
     let Some(t) = crate::find_source(source_id) else { return true };
     let (_, _, ws, mq) = t.ids();
     enabled(if mqtt { &mq } else { &ws })
 }
 
+/// Gives the name and the MAC of the interface that has the host's address (Linux `ip`), read one time.
+///
+/// Why: the node's interfaces and the senders' interface_bindings name it.
 fn iface() -> Option<(String, Option<String>)> {
     static I: OnceLock<Option<(String, Option<String>)>> = OnceLock::new();
     I.get_or_init(|| {
@@ -88,11 +109,13 @@ fn iface() -> Option<(String, Option<String>)> {
     .clone()
 }
 
+/// Gives the interface bindings (the interface's name, else "eth0"). Why: IS-04 requires them.
 fn bindings() -> Vec<String> {
     iface().map(|(n, _)| vec![n]).unwrap_or_else(|| vec!["eth0".into()])
 }
 
-fn node() -> Value {
+/// Gives the IS-04 node resource. Why: /self and the registrar give it.
+pub(crate) fn node() -> Value {
     json!({
         "id": node_id(), "version": version(started()), "label": format!("Ward-Beck Tap IS-07 {}", crate::host_name()),
         "description": "Ward-Beck console tallies: every lamp and key as an IS-07 event", "tags": {},
@@ -103,12 +126,14 @@ fn node() -> Value {
     })
 }
 
+/// Gives the sender ids of a tally (WebSocket, and MQTT when connected). Why: the device and IS-05 list them.
 fn senders_of(t: &Tally, mqtt: bool) -> Vec<String> {
     let (_, _, ws, mq) = t.ids();
     if mqtt { vec![ws, mq] } else { vec![ws] }
 }
 
-fn device(all: &[Tally], mqtt: bool) -> Value {
+/// Gives the IS-04 device resource with each sender and its controls. Why: /devices and the registrar give it.
+pub(crate) fn device(all: &[Tally], mqtt: bool) -> Value {
     json!({
         "id": device_id(), "version": version(crate::resources_at().max(started()).max(crate::mqtt::since())), "label": "Tallies",
         "description": "Every lamp and key of the Ward-Beck console (IS-07)", "tags": {}, "type": "urn:x-nmos:device:generic",
@@ -120,11 +145,13 @@ fn device(all: &[Tally], mqtt: bool) -> Value {
     })
 }
 
+/// Gives a resource's description: the group and where the tally comes from. Why: a controller shows it.
 fn desc(t: &Tally) -> String {
     format!("{} · {}", if t.group.is_empty() { "TAP" } else { &t.group }, if t.from == "tap" { "the TAP" } else { "the XTM" })
 }
 
-fn source(t: &Tally) -> Value {
+/// Gives the IS-04 source resource of a tally. Why: /sources and the registrar give it.
+pub(crate) fn source(t: &Tally) -> Value {
     json!({
         "id": t.ids().0, "version": version(t.born), "label": t.label, "description": desc(t), "tags": {"urn:x-wbs:path": [t.path]},
         "caps": {}, "device_id": device_id(), "parents": [], "clock_name": null,
@@ -132,7 +159,8 @@ fn source(t: &Tally) -> Value {
     })
 }
 
-fn flow(t: &Tally) -> Value {
+/// Gives the IS-04 flow resource of a tally. Why: /flows and the registrar give it.
+pub(crate) fn flow(t: &Tally) -> Value {
     let (src, fl, ..) = t.ids();
     json!({
         "id": fl, "version": version(t.born), "label": t.label, "description": desc(t), "tags": {},
@@ -141,7 +169,8 @@ fn flow(t: &Tally) -> Value {
     })
 }
 
-fn sender(t: &Tally, mqtt: bool) -> Value {
+/// Gives the IS-04 sender resource of a tally (WebSocket or MQTT). Why: /senders and the registrar give it.
+pub(crate) fn sender(t: &Tally, mqtt: bool) -> Value {
     let (_, fl, ws, mq) = t.ids();
     let id = if mqtt { mq } else { ws };
     json!({
@@ -153,7 +182,8 @@ fn sender(t: &Tally, mqtt: bool) -> Value {
     })
 }
 
-fn receiver() -> Value {
+/// Gives the IS-04 receiver resource of TALLY IN. Why: /receivers and the registrar give it.
+pub(crate) fn receiver() -> Value {
     let rx = crate::rx::status();
     json!({
         "id": receiver_id(), "version": version(crate::rx::since().max(started())), "label": "TALLY IN",
@@ -165,12 +195,14 @@ fn receiver() -> Value {
     })
 }
 
-/// The Events REST API's url of a source (ext_is_07_rest_api_url).
+/// Gives the Events REST API's URL of a source (ext_is_07_rest_api_url). Why: conn.rs resolves "auto" to it.
 pub fn rest_url(src: &str) -> String {
     format!("{}/x-nmos/events/v1.0/sources/{src}/", base())
 }
 
-/// The IS-05 endpoint of a sender or receiver id: (kind, its source).
+/// Gives the IS-05 endpoint of a sender or receiver id: (kind, its source).
+///
+/// Why: the IS-05 routes and the bulk POST find the endpoint by id.
 pub fn endpoint_of(id: &str) -> Option<(crate::conn::Kind, String)> {
     use crate::conn::Kind;
     if id == receiver_id() {
@@ -183,18 +215,20 @@ pub fn endpoint_of(id: &str) -> Option<(crate::conn::Kind, String)> {
     })
 }
 
-/// An HTTP answer: (status, content type, body).
+/// An HTTP answer: (status, content type, body). Why: get(), patch() and post() give it to http.rs.
 pub type Answer = (u16, &'static str, String);
 
+/// Gives a 200 JSON answer. Why: most routes answer with it.
 fn ok(v: Value) -> Option<Answer> {
     Some((200, "application/json", v.to_string()))
 }
 
+/// Gives a 200 list of sub-paths, each with "/". Why: the NMOS APIs list their sub-paths.
 fn list(v: &[&str]) -> Option<Answer> {
     ok(json!(v.iter().map(|s| format!("{s}/")).collect::<Vec<_>>()))
 }
 
-/// GET answers (None: 404).
+/// Answers a GET of the node's APIs (None: 404). Why: http.rs calls it for GET and HEAD.
 pub fn get(path: &str) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let all = crate::all();
@@ -273,7 +307,7 @@ pub fn get(path: &str) -> Option<Answer> {
                 "" if kind == crate::conn::Kind::Rx => list(&["constraints", "staged", "active", "transporttype"]),
                 "" => list(&["constraints", "staged", "active", "transportfile", "transporttype"]),
                 "transporttype" => ok(json!(tt)),
-                // no transport file for IS-07 senders
+                // IS-07 senders have no transport file.
                 "transportfile" if kind != crate::conn::Kind::Rx => Some((404, "application/json", json!({"code": 404, "error": "IS-07 senders have no transport file", "debug": null}).to_string())),
                 "constraints" => ok(crate::conn::constraints(kind)),
                 "staged" => ok(crate::conn::staged(id, kind, &src)),
@@ -284,11 +318,12 @@ pub fn get(path: &str) -> Option<Answer> {
     }
 }
 
+/// Gives a JSON answer with a status. Why: patch(), post() and the 405 of bulk use it.
 fn answer(code: u16, v: Value) -> Option<Answer> {
     Some((code, "application/json", v.to_string()))
 }
 
-/// PATCH .../staged (IS-05, conn.rs).
+/// Answers PATCH …/staged (IS-05, conn.rs). Why: http.rs calls it; a controller connects through it.
 pub fn patch(path: &str, body: &str) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let rest = p.strip_prefix("/x-nmos/connection/v1.1/single/receivers/").or_else(|| p.strip_prefix("/x-nmos/connection/v1.1/single/senders/"))?;
@@ -305,7 +340,7 @@ pub fn patch(path: &str, body: &str) -> Option<Answer> {
     answer(code, v)
 }
 
-/// POST bulk/senders or bulk/receivers (IS-05).
+/// Answers POST bulk/senders or bulk/receivers (IS-05). Why: http.rs calls it.
 pub fn post(path: &str, body: &str) -> Option<Answer> {
     let p = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let rx = match p {
@@ -318,336 +353,6 @@ pub fn post(path: &str, body: &str) -> Option<Answer> {
     match crate::conn::bulk(&d, &look) {
         Ok(v) => answer(200, v),
         Err(e) => answer(400, json!({"code": 400, "error": e, "debug": null})),
-    }
-}
-
-// ---- the listener ----
-
-/// Serve the node (and start its registrar) once.
-pub fn serve() -> Option<u16> {
-    static S: OnceLock<Option<u16>> = OnceLock::new();
-    *S.get_or_init(|| {
-        let p = port();
-        match TcpListener::bind(("0.0.0.0", p)) {
-            Ok(l) => {
-                std::thread::Builder::new().name("is07-node".into()).spawn(move || {
-                    for c in l.incoming().flatten() {
-                        std::thread::Builder::new().name("is07-conn".into()).spawn(move || connection(c)).ok();
-                    }
-                }).ok();
-                wbs_log::info("IS-07", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WS_PATH})"));
-                std::thread::Builder::new().name("is07-registrar".into()).spawn(registrar).ok();
-                for ty in REGISTRY_TYPES {
-                    std::thread::Builder::new().name("is07-registries".into()).spawn(move || browse_registries(ty)).ok();
-                }
-                Some(p)
-            }
-            Err(e) => {
-                wbs_log::warn("IS-07", &format!("node off: :{p}: {e}"));
-                None
-            }
-        }
-    })
-}
-
-/// One HTTP connection: requests until it closes; a WebSocket upgrade becomes an IS-07 WebSocket.
-fn connection(mut c: TcpStream) {
-    let _ = c.set_read_timeout(Some(Duration::from_secs(30)));
-    // peek the head: a WebSocket's handshake is left for tungstenite to read
-    let mut buf = vec![0u8; 16384];
-    let head = loop {
-        let n = match c.peek(&mut buf) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => n,
-        };
-        if let Some(i) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
-            break String::from_utf8_lossy(&buf[..i]).to_string();
-        }
-        if n == buf.len() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let lower = head.to_ascii_lowercase();
-    if lower.contains("upgrade: websocket") {
-        crate::wsock::serve(c);
-        return;
-    }
-    let mut r = std::io::BufReader::new(match c.try_clone() { Ok(x) => x, Err(_) => return });
-    loop {
-        // the head
-        let mut head = String::new();
-        loop {
-            let mut line = String::new();
-            match std::io::BufRead::read_line(&mut r, &mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-            head.push_str(&line);
-            if head.len() > 32768 {
-                return;
-            }
-        }
-        let mut lines = head.lines();
-        let first = lines.next().unwrap_or("");
-        let mut w = first.split_whitespace();
-        let (method, url) = (w.next().unwrap_or("").to_string(), w.next().unwrap_or("/").to_string());
-        let hdr = |name: &str| lines.clone().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()));
-        let len: usize = hdr("content-length").and_then(|v| v.parse().ok()).unwrap_or(0).min(1 << 20);
-        let close = hdr("connection").map(|v| v.eq_ignore_ascii_case("close")).unwrap_or(first.ends_with("HTTP/1.0"));
-        let mut body = vec![0u8; len];
-        if len > 0 && r.read_exact(&mut body).is_err() {
-            return;
-        }
-        let body = String::from_utf8_lossy(&body).to_string();
-        let err = |code: u16, msg: &str| (code, "application/json", json!({"code": code, "error": msg, "debug": null}).to_string());
-        let (status, ctype, text) = match method.as_str() {
-            "OPTIONS" => (200, "text/plain", String::new()),
-            "GET" | "HEAD" => get(&url).unwrap_or_else(|| err(404, "not found")),
-            "PATCH" => patch(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "not found")),
-            "POST" => post(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed")),
-            "PUT" | "DELETE" => err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed"),
-            _ => err(400, "bad request"),
-        };
-        let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
-        let out = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type\r\n{}\r\n",
-            text.len(),
-            if close { "Connection: close\r\n" } else { "" }
-        );
-        if c.write_all(out.as_bytes()).is_err() || (method != "HEAD" && c.write_all(text.as_bytes()).is_err()) {
-            return;
-        }
-        if close {
-            return;
-        }
-    }
-}
-
-// ---- registration ----
-
-pub fn mdns() -> Option<&'static mdns_sd::ServiceDaemon> {
-    static D: OnceLock<Option<mdns_sd::ServiceDaemon>> = OnceLock::new();
-    D.get_or_init(|| mdns_sd::ServiceDaemon::new().map_err(|e| wbs_log::warn("IS-07", &format!("Bonjour off: {e}"))).ok()).as_ref()
-}
-
-#[derive(Clone, Debug)]
-struct Registry {
-    url: String,
-    pri: i64,
-}
-
-fn registries() -> &'static Mutex<HashMap<String, Registry>> {
-    static R: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-static REGISTERED: Mutex<Option<String>> = Mutex::new(None);
-static ADVERTISED: Mutex<Option<String>> = Mutex::new(None);
-
-/// On NMOS now: registered with a registry or advertised peer to peer (no address lookup).
-pub fn on_air() -> (bool, Option<String>) {
-    let reg = REGISTERED.lock().ok().and_then(|r| r.clone());
-    let peer = ADVERTISED.lock().map(|m| m.is_some()).unwrap_or(false);
-    (reg.is_some() || peer, reg)
-}
-
-/// {port, ws, node_id, mode, registry}
-pub fn status() -> Value {
-    let reg = REGISTERED.lock().ok().and_then(|r| r.clone());
-    let peer = ADVERTISED.lock().map(|m| m.is_some()).unwrap_or(false);
-    json!({"port": port(), "url": base(), "ws": ws_uri(), "node_id": node_id(), "receiver_id": receiver_id(), "live": crate::live(),
-           "mode": if reg.is_some() { Some("registered") } else if peer { Some("peer-to-peer") } else { None }, "registry": reg})
-}
-
-fn browse_registries(ty: &'static str) {
-    let Some(d) = mdns() else { return };
-    let Ok(rx) = d.browse(ty) else { return };
-    while let Ok(ev) = rx.recv() {
-        match ev {
-            mdns_sd::ServiceEvent::ServiceResolved(info) => {
-                let get = |k: &str| info.get_property_val_str(k).map(|v| v.to_string());
-                let v13 = get("api_ver").map(|v| v.split(',').any(|x| x.trim() == "v1.3")).unwrap_or(false);
-                let http = get("api_proto").map(|v| v == "http").unwrap_or(true);
-                let Some(ip) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()).or_else(|| info.get_addresses_v4().into_iter().next()) else { continue };
-                if !(v13 && http) {
-                    continue;
-                }
-                let pri = get("pri").and_then(|p| p.parse().ok()).unwrap_or(100);
-                let url = format!("http://{ip}:{}", info.get_port());
-                registries().lock().unwrap().insert(info.get_fullname().to_string(), Registry { url, pri });
-            }
-            mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
-                registries().lock().unwrap().remove(&full);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Every resource in registration order: (type, id, version, data).
-fn resources() -> Vec<(&'static str, String, String, Value)> {
-    let all = crate::all();
-    let mq = crate::mqtt::connected();
-    let mut v = Vec::new();
-    let mut push = |t: &'static str, d: Value| v.push((t, d["id"].as_str().unwrap_or("").to_string(), d["version"].as_str().unwrap_or("").to_string(), d));
-    push("node", node());
-    push("device", device(&all, mq));
-    for t in &all {
-        push("source", source(t));
-        push("flow", flow(t));
-        push("sender", sender(t, false));
-        if mq {
-            push("sender", sender(t, true));
-        }
-    }
-    push("receiver", receiver());
-    v
-}
-
-fn advertise(on: bool) {
-    let Some(d) = mdns() else { return };
-    let mut m = ADVERTISED.lock().unwrap();
-    if on && m.is_none() {
-        let props = [("api_proto", "http"), ("api_ver", "v1.3"), ("api_auth", "false"), ("pri", "100")];
-        let name = format!("Ward-Beck Tap IS-07 {}", crate::host_name());
-        if let Ok(info) = mdns_sd::ServiceInfo::new(NODE_TYPE, &name, &wbs_sdp::mdns_host(), host().to_string(), port(), &props[..]) {
-            let full = info.get_fullname().to_string();
-            if d.register(info).is_ok() {
-                *m = Some(full);
-            }
-        }
-    } else if !on {
-        if let Some(full) = m.take() {
-            if let Ok(rx) = d.unregister(&full) {
-                let _ = rx.recv_timeout(Duration::from_millis(500));
-            }
-        }
-    }
-}
-
-/// Registered with the best registry heard, kept in step, heartbeats; none: peer to peer.
-fn registrar() {
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
-    let mut sent: HashMap<String, (&'static str, String)> = HashMap::new();
-    let mut current: Option<String> = None;
-    let mut failed: HashMap<String, Instant> = HashMap::new();
-    let mut last_hb = Instant::now() - HEARTBEAT;
-    let mut no_registry_since: Option<Instant> = None;
-    let order = |t: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|x| *x == t).unwrap_or(9);
-    let mut retry_now = false;
-    loop {
-        if !std::mem::take(&mut retry_now) {
-            std::thread::sleep(Duration::from_millis(500));
-        }
-        if wbs_common::is_shutting_down() {
-            crate::shutdown();
-            if let Some(url) = current.take() {
-                let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
-            }
-            *REGISTERED.lock().unwrap() = None;
-            advertise(false);
-            return;
-        }
-        // quiet now (the install profile switched live): leave the registry, stop advertising, wait
-        if !crate::live() {
-            if let Some(url) = current.take() {
-                let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
-                wbs_log::info("IS-07", &format!("node left {url}: the profile announces nothing"));
-            }
-            sent.clear();
-            *REGISTERED.lock().unwrap() = None;
-            advertise(false);
-            continue;
-        }
-        if current.is_none() {
-            let mut regs: Vec<Registry> = registries().lock().unwrap().values().cloned().collect();
-            if !regs.is_empty() && regs.iter().all(|r| failed.contains_key(&r.url)) {
-                failed.clear();
-            }
-            regs.retain(|r| !failed.contains_key(&r.url));
-            regs.sort_by_key(|r| r.pri);
-            if let Some(r) = regs.first() {
-                current = Some(r.url.clone());
-                last_hb = Instant::now() - HEARTBEAT;
-            }
-        }
-        let Some(url) = current.clone() else {
-            *REGISTERED.lock().unwrap() = None;
-            let since = *no_registry_since.get_or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_secs(5) {
-                advertise(true);
-            }
-            continue;
-        };
-        no_registry_since = None;
-        advertise(false);
-        let base = format!("{url}/x-nmos/registration/v1.3");
-        let mut ok = true;
-        if !sent.is_empty() && last_hb.elapsed() >= HEARTBEAT {
-            last_hb = Instant::now();
-            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
-                Ok(_) => {}
-                Err(ureq::Error::Status(404, _)) => sent.clear(),
-                Err(_) => ok = false,
-            }
-        }
-        let want = resources();
-        for (t, id, ver, data) in want.iter().filter(|_| ok) {
-            if sent.get(id).map(|(_, v)| v == ver).unwrap_or(false) {
-                continue;
-            }
-            let fresh = *t == "node" && sent.is_empty();
-            #[allow(clippy::result_large_err)] // ureq's own Error
-            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": t, "data": data}).to_string());
-            let mut r = post();
-            if fresh && matches!(&r, Ok(resp) if resp.status() == 200) {
-                let _ = agent.delete(&format!("{base}/resource/nodes/{id}")).call();
-                r = post();
-            }
-            match r {
-                Ok(_) => {
-                    sent.insert(id.clone(), (*t, ver.clone()));
-                }
-                Err(e) => {
-                    wbs_log::warn("IS-07", &format!("register {t} at {url}: {e}"));
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            let mut gone: Vec<(String, &'static str)> =
-                sent.iter().filter(|(id, _)| !want.iter().any(|w| &w.1 == *id)).map(|(id, (t, _))| (id.clone(), *t)).collect();
-            gone.sort_by_key(|(_, t)| order(t));
-            for (id, t) in gone {
-                let _ = agent.delete(&format!("{base}/resource/{t}s/{id}")).call();
-                sent.remove(&id);
-            }
-        }
-        if ok && last_hb.elapsed() >= HEARTBEAT {
-            last_hb = Instant::now();
-            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
-                Ok(_) => {}
-                Err(ureq::Error::Status(404, _)) => sent.clear(),
-                Err(_) => ok = false,
-            }
-        }
-        if ok {
-            failed.clear();
-            if REGISTERED.lock().unwrap().as_deref() != Some(url.as_str()) {
-                wbs_log::info("IS-07", &format!("node registered with {url}"));
-            }
-            *REGISTERED.lock().unwrap() = Some(url.clone());
-        } else {
-            failed.insert(url.clone(), Instant::now());
-            current = None;
-            *REGISTERED.lock().unwrap() = None;
-            retry_now = true;
-        }
     }
 }
 
@@ -679,39 +384,6 @@ mod tests {
         assert_eq!(get(&format!("/x-nmos/connection/v1.1/single/senders/{snd}/transportfile")).unwrap().0, 404);
     }
 
-    /// over a real socket: the Events API by HTTP, then a WebSocket subscription that gets the state and a change
-    #[test]
-    fn http_and_websocket_on_the_wire() {
-        use tungstenite::Message;
-        crate::set("test/wire/ON", "WIRE ON", "TEST", json!(false), "xtm");
-        let src = ids_of("test/wire/ON").0;
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for c in l.incoming().flatten() {
-                std::thread::spawn(move || connection(c));
-            }
-        });
-        let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(2)).build();
-        let t = a.get(&format!("http://127.0.0.1:{port}/x-nmos/events/v1.0/sources/{src}/type")).call().unwrap().into_string().unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&t).unwrap()["type"], "boolean");
-        // keep-alive: a second request on the same agent
-        let s = a.get(&format!("http://127.0.0.1:{port}/x-nmos/events/v1.0/sources/")).call().unwrap().into_string().unwrap();
-        assert!(s.contains(&src));
-        let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}{WS_PATH}")).unwrap();
-        ws.send(Message::text(json!({"command": "subscription", "sources": [src]}).to_string())).unwrap();
-        let first: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(first["payload"]["value"], false);
-        std::thread::sleep(Duration::from_millis(150));
-        crate::set("test/wire/ON", "WIRE ON", "TEST", json!(true), "xtm");
-        let next: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(next["message_type"], "state");
-        assert_eq!(next["identity"]["source_id"], src.as_str());
-        assert_eq!(next["payload"]["value"], true);
-        ws.send(Message::text(r#"{"command": "health", "timestamp": "5:0"}"#)).unwrap();
-        let h: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
-        assert_eq!(h["message_type"], "health");
-    }
 
     #[test]
     fn master_enable_off_and_on() {

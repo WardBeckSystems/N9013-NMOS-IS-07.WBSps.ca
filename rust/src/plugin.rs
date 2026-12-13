@@ -1,34 +1,44 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! IS-07 plugs in /api/is07: GET what the face draws (?since=rev: only the tallies changed after it), POST the lamps
-//! and keys from the face ({lamps}) or a TALLY IN pick ({rx}).
+//! The plugin of IS-07: /api/is07. GET gives what the face draws (?since=rev: only the tallies changed after rev).
+//! POST takes the lamps and keys from the face ({lamps}) or a TALLY IN pick ({rx}).
+//!
+//! Why it is a separate file: the Tap host knows a module only through its Plugin. lib.rs re-exports plug(), and the
+//! host calls it.
 
 use serde_json::json;
 use wbs_plugin::reply::{loads_obj, qs_int};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
+/// The IS-07 plugin. Why: the Tap host calls its routes, its devices and its start.
 struct Is07;
 
 impl Plugin for Is07 {
     wbs_plugin::endpoints!();
+    /// Gives the plugin's name. Why: the host lists the plugin by it.
     fn name(&self) -> &'static str {
         "is07"
     }
+    /// Gives the node, TALLY IN and the MQTT client. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
+    /// Starts the module's threads. Why: the host starts each plugin one time.
     fn start(&self) {
         crate::start();
     }
-    /// The pages' lamps are a report, not a change: kept out of the host's log (a TALLY IN pick, "rx", is logged).
+    /// Keeps the pages' lamp reports out of the host's log. Why: a lamp report is not a change. A TALLY IN pick ("rx")
+    /// goes into the log.
     fn quiet_post(&self, path: &str, body: &str) -> bool {
         path == "/api/is07" && !body.contains("\"rx\"")
     }
+    /// Answers GET /api/is07. Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
             let since = qs_int(query, "since", 0)?.max(0) as u64;
             Ok(json_reply(&crate::status(since)))
         })
     }
+    /// Answers POST /api/is07 ({lamps} and {rx}). Why: the face reports its lamps and picks the TALLY IN source.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
             let d = loads_obj(body)?;
@@ -40,14 +50,14 @@ impl Plugin for Is07 {
                 out["rx"] = crate::rx::pick(r).unwrap_or_else(|e| json!({"error": e}));
             }
             out["rev"] = json!(crate::state().lock().unwrap().rev);
-            // when this TAP started: a page that sees it change sends all its lamps again
+            // The time when this Tap started. A page that sees it change sends all its lamps again.
             out["boot"] = json!(crate::boot());
             Ok(json_reply(&out))
         })
     }
 }
 
-/// Plug IS-07 into the host.
+/// Registers the IS-07 plugin with the host. Why: the host calls it when it starts, to add the route.
 pub fn plug() {
     wbs_plugin::register(&Is07);
 }

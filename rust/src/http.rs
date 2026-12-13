@@ -1,0 +1,166 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! The node's HTTP/1.1 listener on :9013: one small server for the IS-04, IS-05 and IS-07 APIs and the WebSocket.
+//!
+//! A WebSocket upgrade goes to wsock.rs on the raw socket, so that wsock.rs can read with a time limit and write in
+//! between.
+//!
+//! Why it is a separate file: the listener is the HTTP transport alone. node.rs answers the requests (get(), patch(),
+//! post()) and re-exports serve(); lib.rs calls node::serve().
+
+use serde_json::json;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::node::{get, patch, port, post, WS_PATH};
+use crate::registrar::{browse_registries, registrar, REGISTRY_TYPES};
+
+/// Serves the node and starts its registrar, one time. Gives the port, or None when the port is taken.
+///
+/// Why: lib.rs start() calls it (as node::serve) when the node serves.
+pub fn serve() -> Option<u16> {
+    static S: OnceLock<Option<u16>> = OnceLock::new();
+    *S.get_or_init(|| {
+        let p = port();
+        match TcpListener::bind(("0.0.0.0", p)) {
+            Ok(l) => {
+                std::thread::Builder::new().name("is07-node".into()).spawn(move || {
+                    for c in l.incoming().flatten() {
+                        std::thread::Builder::new().name("is07-conn".into()).spawn(move || connection(c)).ok();
+                    }
+                }).ok();
+                wbs_log::info("IS-07", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WS_PATH})"));
+                std::thread::Builder::new().name("is07-registrar".into()).spawn(registrar).ok();
+                for ty in REGISTRY_TYPES {
+                    std::thread::Builder::new().name("is07-registries".into()).spawn(move || browse_registries(ty)).ok();
+                }
+                Some(p)
+            }
+            Err(e) => {
+                wbs_log::warn("IS-07", &format!("node off: :{p}: {e}"));
+                None
+            }
+        }
+    })
+}
+
+/// Serves one HTTP connection, request by request, until it closes. A WebSocket upgrade becomes an IS-07 WebSocket.
+///
+/// Why: serve() starts one thread with it for each connection.
+fn connection(mut c: TcpStream) {
+    let _ = c.set_read_timeout(Some(Duration::from_secs(30)));
+    // Peek at the head. Leave a WebSocket's handshake for tungstenite to read.
+    let mut buf = vec![0u8; 16384];
+    let head = loop {
+        let n = match c.peek(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        if let Some(i) = buf[..n].windows(4).position(|w| w == b"\r\n\r\n") {
+            break String::from_utf8_lossy(&buf[..i]).to_string();
+        }
+        if n == buf.len() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let lower = head.to_ascii_lowercase();
+    if lower.contains("upgrade: websocket") {
+        crate::wsock::serve(c);
+        return;
+    }
+    let mut r = std::io::BufReader::new(match c.try_clone() { Ok(x) => x, Err(_) => return });
+    loop {
+        // Read the head.
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            match std::io::BufRead::read_line(&mut r, &mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {}
+            }
+            if line == "\r\n" || line == "\n" {
+                break;
+            }
+            head.push_str(&line);
+            if head.len() > 32768 {
+                return;
+            }
+        }
+        let mut lines = head.lines();
+        let first = lines.next().unwrap_or("");
+        let mut w = first.split_whitespace();
+        let (method, url) = (w.next().unwrap_or("").to_string(), w.next().unwrap_or("/").to_string());
+        let hdr = |name: &str| lines.clone().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()));
+        let len: usize = hdr("content-length").and_then(|v| v.parse().ok()).unwrap_or(0).min(1 << 20);
+        let close = hdr("connection").map(|v| v.eq_ignore_ascii_case("close")).unwrap_or(first.ends_with("HTTP/1.0"));
+        let mut body = vec![0u8; len];
+        if len > 0 && r.read_exact(&mut body).is_err() {
+            return;
+        }
+        let body = String::from_utf8_lossy(&body).to_string();
+        let err = |code: u16, msg: &str| (code, "application/json", json!({"code": code, "error": msg, "debug": null}).to_string());
+        let (status, ctype, text) = match method.as_str() {
+            "OPTIONS" => (200, "text/plain", String::new()),
+            "GET" | "HEAD" => get(&url).unwrap_or_else(|| err(404, "not found")),
+            "PATCH" => patch(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "not found")),
+            "POST" => post(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed")),
+            "PUT" | "DELETE" => err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed"),
+            _ => err(400, "bad request"),
+        };
+        let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
+        let out = format!(
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type\r\n{}\r\n",
+            text.len(),
+            if close { "Connection: close\r\n" } else { "" }
+        );
+        if c.write_all(out.as_bytes()).is_err() || (method != "HEAD" && c.write_all(text.as_bytes()).is_err()) {
+            return;
+        }
+        if close {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ids_of;
+    use serde_json::Value;
+
+    /// Over a real socket: the Events API by HTTP, then a WebSocket subscription that gets the state and a change.
+    #[test]
+    fn http_and_websocket_on_the_wire() {
+        use tungstenite::Message;
+        crate::set("test/wire/ON", "WIRE ON", "TEST", json!(false), "xtm");
+        let src = ids_of("test/wire/ON").0;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                std::thread::spawn(move || connection(c));
+            }
+        });
+        let a = ureq::AgentBuilder::new().timeout(Duration::from_secs(2)).build();
+        let t = a.get(&format!("http://127.0.0.1:{port}/x-nmos/events/v1.0/sources/{src}/type")).call().unwrap().into_string().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&t).unwrap()["type"], "boolean");
+        // Keep-alive: a second request on the same agent.
+        let s = a.get(&format!("http://127.0.0.1:{port}/x-nmos/events/v1.0/sources/")).call().unwrap().into_string().unwrap();
+        assert!(s.contains(&src));
+        let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}{WS_PATH}")).unwrap();
+        ws.send(Message::text(json!({"command": "subscription", "sources": [src]}).to_string())).unwrap();
+        let first: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(first["payload"]["value"], false);
+        std::thread::sleep(Duration::from_millis(150));
+        crate::set("test/wire/ON", "WIRE ON", "TEST", json!(true), "xtm");
+        let next: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(next["message_type"], "state");
+        assert_eq!(next["identity"]["source_id"], src.as_str());
+        assert_eq!(next["payload"]["value"], true);
+        ws.send(Message::text(r#"{"command": "health", "timestamp": "5:0"}"#)).unwrap();
+        let h: Value = serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(h["message_type"], "health");
+    }
+}

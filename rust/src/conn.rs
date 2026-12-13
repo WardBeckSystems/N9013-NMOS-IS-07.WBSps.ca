@@ -1,17 +1,25 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! IS-05 Connection API v1.1 for the IS-07 node: every sender (WebSocket, MQTT) and TALLY IN.
+//! The IS-05 Connection API v1.1 of the IS-07 node: each sender (WebSocket, MQTT) and TALLY IN.
 //!
-//! Each endpoint has `staged` and `active`. A PATCH to staged is checked against the stage schema (400), merged, and
-//! with an activation: activate_immediate makes it active at once (200, the staged activation back to null);
-//! activate_scheduled_absolute / _relative answer 202 and make it active at its time; mode null cancels. While an
-//! activation is pending other PATCHes get 423. "auto" values are resolved on active. Bulk: POST bulk/senders and
-//! bulk/receivers with [{id, params}].
+//! Each endpoint has `staged` and `active`:
+//! - A PATCH to staged is checked against the stage schema (400 when it fails), then merged.
+//! - activate_immediate makes it active at once (200; the staged activation goes back to null).
+//! - activate_scheduled_absolute and activate_scheduled_relative give 202, and make it active at its time.
+//! - Mode null cancels a scheduled activation. While an activation is pending, other PATCHes get 423.
+//! - The active parameters have the "auto" values resolved.
+//! - Bulk: POST bulk/senders and bulk/receivers with [{id, params}].
+//!
+//! Why it is a separate file: IS-05 is a job apart from the IS-04 resources and the IS-07 transports. node.rs routes
+//! the /x-nmos/connection/ requests to this file.
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+/// The kind of an endpoint: a WebSocket sender, an MQTT sender, or the receiver (TALLY IN).
+///
+/// Why: each kind has its own parameters, its own "auto" values and its own effect on activation.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Ws,
@@ -19,26 +27,34 @@ pub enum Kind {
     Rx,
 }
 
+/// One endpoint's staged and active parameters, and its pending activation.
+///
+/// Why: the table keeps one for each endpoint that a controller touched.
 struct Endpoint {
     kind: Kind,
     staged: Value,
     active: Value,
-    /// a scheduled activation pending: its token (a newer PATCH or a cancel makes it stale)
+    /// The token of a pending scheduled activation. A newer PATCH or a cancel makes it stale.
     pending: Option<u64>,
 }
 
+/// Gives the table of endpoints by id. Why: the API and the scheduled activations share it.
 fn table() -> &'static Mutex<HashMap<String, Endpoint>> {
     static T: OnceLock<Mutex<HashMap<String, Endpoint>>> = OnceLock::new();
     T.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The next token of a scheduled activation. Why: a scheduled thread acts only when its token is still pending.
 static TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Gives the activation with all fields null. Why: staged goes back to it after an activation or a cancel.
 fn null_activation() -> Value {
     json!({"mode": null, "requested_time": null, "activation_time": null})
 }
 
-/// The parameters an endpoint may have (besides ext_…), and their JSON types.
+/// Gives the parameters that an endpoint can have (besides ext_…), and their JSON types.
+///
+/// Why: check() refuses an unknown parameter or a wrong type; constraints() lists them.
 fn params(kind: Kind) -> &'static [(&'static str, &'static [&'static str])] {
     match kind {
         Kind::Ws | Kind::Rx => &[("connection_uri", &["string", "null"]), ("connection_authorization", &["string", "boolean"])],
@@ -53,7 +69,10 @@ fn params(kind: Kind) -> &'static [(&'static str, &'static [&'static str])] {
     }
 }
 
-/// A new endpoint's staged: senders to "auto" (their own server / the broker heard), TALLY IN not configured.
+/// Gives a new endpoint's staged parameters: senders at "auto" (their own server, or the broker heard), TALLY IN not
+/// configured.
+///
+/// Why: an endpoint is made the first time that a controller or the node asks for it.
 fn initial(kind: Kind, src: &str) -> Value {
     let ext = |tp: &mut Value| {
         if !src.is_empty() {
@@ -81,7 +100,7 @@ fn initial(kind: Kind, src: &str) -> Value {
     }
 }
 
-/// "auto" resolved, as it is on active.
+/// Gives the parameters with each "auto" value resolved, as they are on active. Why: IS-05 requires it.
 fn resolve(kind: Kind, v: &Value) -> Value {
     let mut v = v.clone();
     if let Some(tp) = v["transport_params"].get_mut(0).and_then(|t| t.as_object_mut()) {
@@ -102,6 +121,7 @@ fn resolve(kind: Kind, v: &Value) -> Value {
     v
 }
 
+/// Runs `f` on an endpoint, and makes the endpoint first when it is not there. Why: staged() and active() use it.
 fn with<R>(id: &str, kind: Kind, src: &str, f: impl FnOnce(&mut Endpoint) -> R) -> R {
     let mut t = table().lock().unwrap();
     let e = t.entry(id.to_string()).or_insert_with(|| {
@@ -112,20 +132,26 @@ fn with<R>(id: &str, kind: Kind, src: &str, f: impl FnOnce(&mut Endpoint) -> R) 
     f(e)
 }
 
+/// Gives an endpoint's staged parameters. Why: GET …/staged.
 pub fn staged(id: &str, kind: Kind, src: &str) -> Value {
     with(id, kind, src, |e| e.staged.clone())
 }
 
-/// What is active, if the endpoint was ever touched (the senders' list asks thousands: none made for it).
+/// Gives what is active, only when the endpoint was touched before.
+///
+/// Why: the senders' list asks for thousands of senders. It must not make an endpoint for each.
 pub fn peek_active(id: &str) -> Option<Value> {
     table().lock().unwrap().get(id).map(|e| e.active.clone())
 }
 
+/// Gives an endpoint's active parameters. Why: GET …/active.
 pub fn active(id: &str, kind: Kind, src: &str) -> Value {
     with(id, kind, src, |e| e.active.clone())
 }
 
-/// The constraints: one object per leg, every parameter unconstrained (an empty constraint).
+/// Gives the constraints: one object for each leg, with an empty constraint for each parameter.
+///
+/// Why: GET …/constraints. No parameter has a limit.
 pub fn constraints(kind: Kind) -> Value {
     let mut m = Map::new();
     for (k, _) in params(kind) {
@@ -136,6 +162,7 @@ pub fn constraints(kind: Kind) -> Value {
     json!([m])
 }
 
+/// Tells if a value has one of the JSON types. Why: check() uses it for each parameter.
 fn type_ok(v: &Value, types: &[&str]) -> bool {
     types.iter().any(|t| match *t {
         "string" => v.is_string(),
@@ -146,6 +173,7 @@ fn type_ok(v: &Value, types: &[&str]) -> bool {
     })
 }
 
+/// Tells if a value is a lower-case UUID or null. Why: sender_id and receiver_id must be.
 fn is_uuid(v: &Value) -> bool {
     v.is_null()
         || v.as_str().is_some_and(|s| {
@@ -154,11 +182,14 @@ fn is_uuid(v: &Value) -> bool {
         })
 }
 
+/// Tells if text is a TAI time "<seconds>:<nanoseconds>". Why: requested_time must be.
 fn is_tai(s: &str) -> bool {
     s.split_once(':').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && a.chars().all(|c| c.is_ascii_digit()) && b.chars().all(|c| c.is_ascii_digit()) && b.len() <= 9)
 }
 
-/// Checked against the stage schema: Err = the 400's reason.
+/// Checks a PATCH body against the stage schema. Err gives the reason of the 400.
+///
+/// Why: IS-05 refuses a bad PATCH as a whole, before it changes anything.
 pub fn check(kind: Kind, d: &Value) -> Result<(), String> {
     let o = d.as_object().ok_or("a JSON object, please")?;
     let peer = if kind == Kind::Rx { "sender_id" } else { "receiver_id" };
@@ -234,7 +265,9 @@ pub fn check(kind: Kind, d: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// What the activation leaves behind: TALLY IN (re)connected, a sender on or off.
+/// Applies an activation: TALLY IN connects again, or a sender goes on or off.
+///
+/// Why: the active parameters must change what the node does.
 fn applied(id: &str, kind: Kind, active: &Value) {
     match kind {
         Kind::Rx => crate::rx::follow(active),
@@ -245,6 +278,7 @@ fn applied(id: &str, kind: Kind, active: &Value) {
     }
 }
 
+/// Makes staged active now, and gives the response body. Why: immediate and scheduled activations use it.
 fn activate(id: &str, e: &mut Endpoint, mode: &str, when: f64) -> Value {
     let act = json!({"mode": mode, "requested_time": e.staged["activation"]["requested_time"], "activation_time": crate::tai(when)});
     let mut a = resolve(e.kind, &e.staged);
@@ -257,7 +291,9 @@ fn activate(id: &str, e: &mut Endpoint, mode: &str, when: f64) -> Value {
     resp
 }
 
-/// PATCH staged: (status, body).
+/// PATCH …/staged: gives (status, body).
+///
+/// Why: a controller and the face's TALLY IN pick connect and disconnect through it.
 pub fn patch(id: &str, kind: Kind, src: &str, d: &Value) -> (u16, Value) {
     if let Err(e) = check(kind, d) {
         return (400, json!({"code": 400, "error": e, "debug": null}));
@@ -298,7 +334,7 @@ pub fn patch(id: &str, kind: Kind, src: &str, d: &Value) -> (u16, Value) {
             let req = d["activation"]["requested_time"].as_str().unwrap_or("0:0");
             let (s, n) = req.split_once(':').unwrap_or(("0", "0"));
             let rt = s.parse::<f64>().unwrap_or(0.0) + n.parse::<f64>().unwrap_or(0.0) / 1e9;
-            // absolute times are TAI
+            // Absolute times are TAI.
             let when = if m.ends_with("absolute") { rt - 37.0 } else { now + rt };
             let tok = TOKEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             e.pending = Some(tok);
@@ -327,6 +363,8 @@ pub fn patch(id: &str, kind: Kind, src: &str, d: &Value) -> (u16, Value) {
 }
 
 /// POST bulk/senders or bulk/receivers: [{id, params}] → [{id, code, error?}].
+///
+/// Why: IS-05 lets a controller change many endpoints in one request.
 pub fn bulk(items: &Value, lookup: &dyn Fn(&str) -> Option<(Kind, String)>) -> Result<Value, String> {
     let a = items.as_array().ok_or("an array of {id, params}")?;
     Ok(json!(a.iter().map(|it| {

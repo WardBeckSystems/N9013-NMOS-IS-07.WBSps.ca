@@ -1,41 +1,65 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! NMOS IS-07: every lamp and key of the console as an AMWA IS-07 tally event (user, 2026-12-09: "all channel on
-//! lights on light and truth selection switches to become IS-07 tally events. The mic is on yes. there is signal... yes").
+//! NMOS IS-07: each lamp and key of the console as an AMWA IS-07 tally event.
 //!
-//! A TALLY is one boolean (or number / string) state with a path ("faders/FADERS 3/ON"): the XTM reports every lamp and
-//! latching key it draws (POST /api/is07), the TAP adds what only it knows for sure (SIG: signal on each MXL flow). Each
-//! tally is one IS-07 event source, with its flow and its sender, on this module's own NMOS node:
+//! Why: the user asked for it (user, 2026-12-09: "all channel on lights on light and truth selection switches to
+//! become IS-07 tally events. The mic is on yes. there is signal... yes").
 //!
-//!   :9013 (WBS_IS07_PORT, every interface)
-//!     /x-nmos/node/v1.3/        IS-04 node: node, device, sources + flows (urn:x-nmos:format:data, application/json,
-//!                               event_type), senders (urn:x-nmos:transport:websocket, and :mqtt with a broker), receivers
-//!     /x-nmos/connection/v1.1/  IS-05: senders' and the TALLY IN receiver's staged / active (PATCH), constraints
-//!     /x-nmos/events/v1.0/      IS-07 Events API: sources/{id}/type and sources/{id}/state
-//!     /x-nmos/events/v1.0/ws    IS-07 WebSocket: subscription, state, health, reboot / shutdown
-//!   MQTT (a broker on _nmos-mqtt._tcp or WBS_IS07_MQTT=host:port): retained state on x-nmos/events/1.0/{source}/{type},
-//!     connection_status with a Last Will
+//! A TALLY is one boolean (or number, or string) state with a path ("faders/FADERS 3/ON"). The XTM reports each lamp
+//! and latching key that it draws (POST /api/is07). The Tap adds what only it knows for sure (SIG: the signal on each
+//! MXL flow). Each tally is one IS-07 event source, with its flow and its sender, on this module's own NMOS node:
 //!
-//! Registered with an NMOS registry when one is heard (_nmos-register._tcp), else advertised peer to peer
-//! (_nmos-node._tcp). The other way round: TALLY IN (an IS-04 receiver, IS-05 PATCH, or a pick on the face) subscribes to
-//! someone else's IS-07 source over WebSocket, and WILD lists every IS-07 sender heard on the network with its state.
+//! - :9013 (WBS_IS07_PORT, on each interface):
+//!   - /x-nmos/node/v1.3/: the IS-04 node: node, device, sources and flows (urn:x-nmos:format:data, application/json,
+//!     event_type), senders (urn:x-nmos:transport:websocket, and :mqtt when there is a broker), receivers.
+//!   - /x-nmos/connection/v1.1/: IS-05: staged and active (PATCH) of the senders and of the TALLY IN receiver,
+//!     constraints.
+//!   - /x-nmos/events/v1.0/: the IS-07 Events API: sources/{id}/type and sources/{id}/state.
+//!   - /x-nmos/events/v1.0/ws: the IS-07 WebSocket: subscription, state, health, reboot and shutdown.
+//! - MQTT (a broker on _nmos-mqtt._tcp, or WBS_IS07_MQTT=host:port): the retained state on
+//!   x-nmos/events/1.0/{source}/{type}, and connection_status with a Last Will.
 //!
-//! The Tap's parameter registry (wbs_plugin::params, /api/params) is published here too, with no page open: every
-//! parameter a tally of its own (from "tap"), at its clean path ("faders/3/level"), typed: a number as a number with
+//! The node registers with an NMOS registry when it hears one (_nmos-register._tcp). Else it advertises peer to peer
+//! (_nmos-node._tcp). In the other direction, TALLY IN (an IS-04 receiver, set by IS-05 PATCH or by a pick on the face)
+//! subscribes to the IS-07 source of another node over WebSocket. WILD lists each IS-07 sender heard on the network,
+//! with its state.
+//!
+//! The node also publishes the Tap's parameter registry (wbs_plugin::params, /api/params), with no page open. Each
+//! parameter is a tally (from "tap") at its clean path ("faders/3/level"), with its type: a number as a number with
 //! its range and unit, an enum as string/enum with its values, a word as a string (params.rs).
 //!
-//!   GET  /api/is07[?since=rev]  {node, rev, tallies, events, wild, rx}   (?since: only the tallies changed after rev)
-//!   POST /api/is07              {lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}
+//! - GET  /api/is07[?since=rev]: {node, rev, tallies, events, wild, rx} (?since: only the tallies changed after rev).
+//! - POST /api/is07: {lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}.
+//!
+//! Files:
+//! - lib.rs (this file): the store of tallies, the API replies, the devices list and the start.
+//! - tally.rs: one tally and its IS-07 messages, ids and times.
+//! - node.rs: the NMOS node's resources and its routes (IS-04, IS-05, IS-07 Events API).
+//! - http.rs: the node's HTTP/1.1 listener (and the WebSocket upgrade).
+//! - registrar.rs: the registration with a registry, or the advertisement peer to peer.
+//! - conn.rs: the IS-05 Connection API of the node.
+//! - wsock.rs: the WebSocket frames.
+//! - mqtt.rs: the MQTT client.
+//! - rx.rs: TALLY IN, the node's IS-07 receiver.
+//! - wild.rs: WILD, the IS-07 senders of other nodes.
+//! - sig.rs: the SIG tallies.
+//! - params.rs: the parameter registry as tallies.
+//! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 mod conn;
+mod http;
 mod mqtt;
 mod node;
 mod params;
 mod plugin;
+mod registrar;
 mod rx;
 mod sig;
+mod tally;
+mod wild;
 mod wsock;
 
 pub use plugin::plug;
+pub use tally::*;
 
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -43,131 +67,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-/// TAI = UTC + 37 s (the leap seconds since 1972)
-const TAI_UTC: f64 = 37.0;
-
-/// An NMOS / IS-07 timestamp "<seconds>:<nanoseconds>" (TAI) of a UTC time.
-pub fn tai(t: f64) -> String {
-    let t = t + TAI_UTC;
-    format!("{}:{}", t.trunc() as u64, ((t.fract()) * 1e9) as u64)
-}
-
-/// An NMOS version "<seconds>:<nanoseconds>".
-pub fn version(t: f64) -> String {
-    format!("{}:{}", t.trunc() as u64, ((t.fract()) * 1e9) as u64)
-}
-
-/// A stable UUID (version 5 layout) from a name.
-pub fn uuid(name: &str) -> String {
-    let h = |seed: u64| name.bytes().fold(seed, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
-    let (a, b) = (h(0x6c62_272e_07bb_0142), h(0x8422_2325_cbf2_9ce4 ^ 0x1507_1507));
-    let mut x = [0u8; 16];
-    x[..8].copy_from_slice(&a.to_be_bytes());
-    x[8..].copy_from_slice(&b.to_be_bytes());
-    x[6] = (x[6] & 0x0f) | 0x50;
-    x[8] = (x[8] & 0x3f) | 0x80;
-    let s: String = x.iter().map(|b| format!("{b:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &s[0..8], &s[8..12], &s[12..16], &s[16..20], &s[20..32])
-}
-
-pub fn host_name() -> String {
-    wbs_sdp::host_name()
-}
-
-/// The IS-07 event type of a value: boolean, number or string.
-pub fn event_type(v: &Value) -> &'static str {
-    match v {
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        _ => "string",
-    }
-}
-
-/// One tally: an IS-07 event source.
-#[derive(Clone, Debug)]
-pub struct Tally {
-    pub path: String,
-    pub label: String,
-    /// the view / rack it is on ("FADERS", "SIG")
-    pub group: String,
-    pub value: Value,
-    /// when the value last changed (UTC)
-    pub at: f64,
-    /// when the tally first came (its IS-04 resources' version)
-    pub born: f64,
-    /// "xtm" (a lamp or key on the face) or "tap" (what the TAP knows)
-    pub from: &'static str,
-    /// the revision that last changed it
-    pub rev: u64,
-    /// its IS-07 event type and /type when the registry declares one (a number's range and unit, an enum's values);
-    /// None: from the value
-    pub typed: Option<Arc<(String, Value)>>,
-}
-
-impl Tally {
-    /// (source, flow, websocket sender, mqtt sender) ids, stable: from the host and the path
-    pub fn ids(&self) -> (String, String, String, String) {
-        ids_of(&self.path)
-    }
-    /// The IS-07 state message (WebSocket, MQTT and the Events API's /state are the same).
-    pub fn state(&self) -> Value {
-        let (src, flow, ..) = self.ids();
-        json!({
-            "identity": {"source_id": src, "flow_id": flow},
-            "event_type": self.event_type(),
-            "timing": {"creation_timestamp": tai(wbs_common::now_f64()), "origin_timestamp": tai(self.at)},
-            "payload": payload(&self.value),
-            "message_type": "state",
-        })
-    }
-    /// The Events API's /state: the same without the flow (its identity is the source alone)
-    pub fn rest_state(&self) -> Value {
-        let mut m = self.state();
-        m["identity"].as_object_mut().map(|o| o.remove("flow_id"));
-        m
-    }
-    /// The Events API's /type
-    /// Its IS-07 event type: the registry's, else from the value.
-    pub fn event_type(&self) -> String {
-        match &self.typed {
-            Some(t) => t.0.clone(),
-            None => event_type(&self.value).into(),
-        }
-    }
-    pub fn type_json(&self) -> Value {
-        if let Some(t) = &self.typed {
-            return t.1.clone();
-        }
-        match event_type(&self.value) {
-            // a level, a fader, a count: any value, to a hundredth
-            "number" => json!({"type": "number", "min": {"value": -100_000_000, "scale": 100}, "max": {"value": 100_000_000, "scale": 100}, "step": {"value": 1, "scale": 100}}),
-            t => json!({"type": t}),
-        }
-    }
-}
-
-/// The state's payload: a number in hundredths ({value, scale: 100}, as its /type says), the rest as it is.
-pub fn payload(v: &Value) -> Value {
-    match v.as_f64() {
-        Some(n) if v.is_number() => json!({"value": (n * 100.0).round() as i64, "scale": 100}),
-        _ => json!({"value": v}),
-    }
-}
-
-/// A payload's value, its scale applied (a number {value, scale} is value / scale).
-pub fn value_of(p: &Value) -> Value {
-    match (p["value"].as_f64(), p["scale"].as_f64()) {
-        (Some(v), Some(sc)) if sc != 0.0 => json!(v / sc),
-        _ => p["value"].clone(),
-    }
-}
-
-pub fn ids_of(path: &str) -> (String, String, String, String) {
-    let k = format!("{}:{}", host_name(), path);
-    (uuid(&format!("is07-source:{k}")), uuid(&format!("is07-flow:{k}")), uuid(&format!("is07-sender:{k}")), uuid(&format!("is07-sender-mqtt:{k}")))
-}
-
-/// One change, for the face's pipe and the log.
+/// One change of a tally. Why: GET /api/is07 shows the last changes in the face's EVENTS list.
 #[derive(Clone, Debug)]
 pub struct Event {
     pub at: f64,
@@ -176,49 +76,65 @@ pub struct Event {
     pub value: Value,
 }
 
-/// A change going out: (source id, the state message).
+/// A change that goes out: (source id, the state message).
+///
+/// Why: each WebSocket connection and the MQTT client get it through their channel. The message is made one time.
 pub type Out = (String, Arc<String>);
 
+/// The store of all tallies, the last changes, the subscribers and the lookups.
+///
+/// Why: the face's POST, SIG, params, the node and the subscribers share it through one mutex.
 #[derive(Default)]
 pub struct State {
     pub rev: u64,
     pub tallies: BTreeMap<String, Tally>,
     pub events: VecDeque<Event>,
-    /// the WebSocket connections and the MQTT client: each gets every change
+    /// The WebSocket connections and the MQTT client. Each one gets each change.
     pub outs: Vec<Sender<Out>>,
-    /// when the IS-04 resources last changed (a tally came)
+    /// The time when the IS-04 resources last changed (a new tally came).
     pub resources_at: f64,
-    /// last time the face asked (lazy: SIG and WILD only while someone is looking or listening)
+    /// The time of the face's last GET. Lazy: SIG and WILD run only while somebody looks or listens.
     pub watched_at: f64,
-    /// source id → path (a lookup by id hashed every tally: thousands of senders × thousands of tallies)
+    /// source id → path. Why: a lookup by id that hashes each tally costs thousands of senders × thousands of tallies.
     pub by_source: std::collections::HashMap<String, String>,
-    /// path → (event type, /type) for the registry's parameters
+    /// path → (event type, /type) for the registry's parameters.
     pub types: std::collections::HashMap<String, Arc<(String, Value)>>,
 }
 
+/// The number of changes that the store keeps. Why: the EVENTS list shows only the last changes.
 const EVENTS_MAX: usize = 64;
-/// the most tallies one TAP keeps (a runaway page must not grow it without end); the registry's parameters (about
-/// 3,600) and the face's lamps (about 6,000) both fit
+/// The maximum number of tallies in one Tap.
+///
+/// Why: a page with a fault must not make the store grow without end. The registry's parameters (approx. 3,600) and
+/// the face's lamps (approx. 6,000) both fit.
 const TALLIES_MAX: usize = 16000;
 
+/// Gives the one store. Why: each file of the crate reads or changes the tallies through it.
 pub fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(State { resources_at: wbs_common::now_f64(), ..Default::default() }))
 }
 
-/// When this TAP started (UTC seconds).
+/// Gives the time when this Tap started (UTC seconds).
+///
+/// Why: POST replies give it. A page that sees it change sends all its lamps again.
 pub fn boot() -> f64 {
     static B: OnceLock<f64> = OnceLock::new();
     *B.get_or_init(wbs_common::now_f64)
 }
 
-/// Somebody hears the tallies: a WebSocket subscriber, the MQTT broker, or the face shown in the last 10 s.
+/// Tells if somebody hears the tallies: a WebSocket subscriber, the MQTT broker, or the face shown in the last 10 s.
+///
+/// Why: SIG and params work only while somebody hears them (lazy).
 pub fn listened() -> bool {
     let s = state().lock().unwrap();
     !s.outs.is_empty() || wbs_common::now_f64() - s.watched_at < 10.0
 }
 
-/// Set one tally (new or changed): sent at once to every subscriber. True when it changed.
+/// Sets one tally (new or changed), and sends it at once to each subscriber. Gives true when it changed.
+///
+/// Why: the face's lamps, SIG and the parameters all come in through this function. It refuses an empty path, a path
+/// over 240 bytes, null, objects and lists.
 pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static str) -> bool {
     if path.is_empty() || path.len() > 240 || value.is_null() || value.is_object() || value.is_array() {
         return false;
@@ -244,7 +160,8 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     let typed = s.types.get(path).cloned();
     let t = Tally { path: path.into(), label: label.into(), group: group.into(), value: value.clone(), at: if changed_value { now } else { s.tallies[path].at }, born, from, rev, typed };
     if changed_value {
-        // the message made only for someone listening (ids and JSON per change were most of a big POST's time)
+        // Make the message only when somebody listens. The ids and the JSON of each change took most of the time of a
+        // large POST.
         if !s.outs.is_empty() {
             let msg: Out = (t.ids().0, Arc::new(t.state().to_string()));
             s.outs.retain(|o| o.send(msg.clone()).is_ok());
@@ -256,12 +173,14 @@ pub fn set(path: &str, label: &str, group: &str, value: Value, from: &'static st
     true
 }
 
-/// Give `path` an event type and /type of its own (before its first set).
+/// Gives `path` its own event type and /type (before its first set). Why: params.rs types the registry's parameters.
 pub fn typed(path: &str, event_type: String, type_json: Value) {
     state().lock().unwrap().types.insert(path.into(), Arc::new((event_type, type_json)));
 }
 
-/// Lamps from the face: {path: {label, group, value}}; the count changed.
+/// Sets the lamps from the face: {path: {label, group, value}}. Gives the number of tallies that changed.
+///
+/// Why: POST /api/is07 {lamps} calls it.
 pub fn lamps(d: &Map<String, Value>) -> usize {
     d.iter()
         .filter(|(path, v)| {
@@ -272,14 +191,16 @@ pub fn lamps(d: &Map<String, Value>) -> usize {
         .count()
 }
 
-/// A subscriber: every change from now on.
+/// Adds a subscriber, and gives its channel of each change from now on. Why: each WebSocket and the MQTT client use it.
 pub fn listen() -> std::sync::mpsc::Receiver<Out> {
     let (tx, rx) = std::sync::mpsc::channel();
     state().lock().unwrap().outs.push(tx);
     rx
 }
 
-/// What the face draws.
+/// GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN).
+///
+/// Why: the face polls it. Each call also marks the face as watched (lazy SIG and WILD).
 pub fn status(since: u64) -> Value {
     let now = wbs_common::now_f64();
     let mut s = state().lock().unwrap();
@@ -303,9 +224,12 @@ pub fn status(since: u64) -> Value {
     })
 }
 
-/// IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, every tally a source
-/// of it), the TALLY IN receiver and the MQTT client. The tallies themselves are the node's sources (counted, not
-/// listed: thousands). Cheap: counters and flags under their locks (no address lookup, no browse).
+/// Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a
+/// source of it), the TALLY IN receiver and the MQTT client.
+///
+/// Why: the devices list shows what this plugin runs. The tallies are the node's sources: the list counts them and
+/// does not list them (thousands). The call is fast: counters and flags under their locks (no address lookup, no
+/// browse).
 pub fn devices() -> Vec<wbs_plugin::Device> {
     let (tallies, rev) = { let s = state().lock().unwrap(); (s.tallies.len(), s.rev) };
     let (on_air, registry) = node::on_air();
@@ -313,6 +237,7 @@ pub fn devices() -> Vec<wbs_plugin::Device> {
     devices_of(tallies, rev, on_air, registry, &r, mqtt::broker().map(|(h, p)| format!("{h}:{p}")), mqtt::connected())
 }
 
+/// Gives the three devices from their counters and flags. Why: devices() and the test use it.
 fn devices_of(tallies: usize, rev: u64, on_air: bool, registry: Option<String>, r: &Value, broker: Option<String>, mqtt_on: bool) -> Vec<wbs_plugin::Device> {
     use wbs_plugin::Device;
     let subs = wsock::CONNECTED.load(std::sync::atomic::Ordering::Relaxed);
@@ -351,33 +276,40 @@ fn devices_of(tallies: usize, rev: u64, on_air: bool, registry: Option<String>, 
     ]
 }
 
-/// Every tally, for the node.
+/// Gives a copy of each tally. Why: the node lists its sources, flows and senders from them.
 pub fn all() -> Vec<Tally> {
     state().lock().unwrap().tallies.values().cloned().collect()
 }
 
+/// Gives the tally of a source id. Why: the Events API and IS-05 find a tally by its source id.
 pub fn find_source(id: &str) -> Option<Tally> {
     let s = state().lock().unwrap();
     s.by_source.get(id).and_then(|p| s.tallies.get(p)).cloned()
 }
 
+/// Gives the time when the IS-04 resources last changed. Why: the node gives its resources' version from it.
 pub fn resources_at() -> f64 {
     state().lock().unwrap().resources_at
 }
 
-/// Serve the node unless the install profile announces nothing (listen, local) or a dry run (WBS_IS07_LIVE=1 serves
-/// anyway). A live switch to quiet leaves the registry and stops advertising (node.rs registrar).
+/// Tells if the node serves: not when the install profile announces nothing (listen, local) or in a dry run.
+/// WBS_IS07_LIVE=1 serves in all cases.
+///
+/// Why: a quiet install must not show on the network. A live switch to quiet leaves the registry and stops the
+/// advertisement (node.rs registrar).
 pub fn live() -> bool {
     wbs_common::profile::announce_with(Some("WBS_IS07_LIVE"))
 }
 
-/// The module's threads: the node (and its registrar), MQTT, SIG, WILD.
+/// Starts the module's threads: params, the node (and its registrar), MQTT, SIG and WILD.
+///
+/// Why: plugin.rs calls it when the Tap starts the plugin. A quiet install starts only params and WILD.
 pub fn start() {
     boot();
-    // the parameter registry's tallies: kept even in a dry run (GET /api/is07 shows them)
+    // The parameter registry's tallies stay on also in a dry run (GET /api/is07 shows them).
     std::thread::Builder::new().name("is07-params".into()).spawn(params::run).ok();
     if !live() {
-        // listening stays on: the wild tallies of other nodes are still heard (not in a dry run, as before)
+        // Listening stays on: the Tap still hears the wild tallies of other nodes (not in a dry run, as before).
         if wbs_common::profile::gates().receive && !wbs_common::dry_run() {
             std::thread::Builder::new().name("is07-wild".into()).spawn(rx::run_wild).ok();
         }
@@ -390,7 +322,9 @@ pub fn start() {
     std::thread::Builder::new().name("is07-wild".into()).spawn(rx::run_wild).ok();
 }
 
-/// Going away: every subscriber told (IS-07 "shutdown"), so nobody raises a false alarm.
+/// Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 ms.
+///
+/// Why: when the Tap stops, the subscribers know it, so that nobody gives a false alarm.
 pub fn shutdown() {
     let s = state().lock().unwrap();
     for t in s.tallies.values() {
@@ -427,25 +361,6 @@ mod tests {
         assert!(set("t/ON", "T ON", "T", json!(false), "xtm"));
         let s = state().lock().unwrap();
         assert_eq!(s.events.iter().filter(|e| e.path == "t/ON").count(), 2);
-    }
-
-    #[test]
-    fn state_message_is_is07() {
-        let t = Tally { path: "x".into(), label: "X".into(), group: "".into(), value: json!(true), at: 1.5, born: 1.0, from: "xtm", rev: 1, typed: None };
-        let m = t.state();
-        assert_eq!(m["message_type"], "state");
-        assert_eq!(m["event_type"], "boolean");
-        assert_eq!(m["payload"]["value"], true);
-        assert_eq!(m["timing"]["origin_timestamp"], "38:500000000");
-        assert_eq!(m["identity"]["source_id"].as_str().unwrap().len(), 36);
-    }
-
-    #[test]
-    fn numbers_go_in_hundredths() {
-        assert_eq!(payload(&json!(-12.5)), json!({"value": -1250, "scale": 100}));
-        assert_eq!(payload(&json!(true)), json!({"value": true}));
-        assert_eq!(payload(&json!("CAM 1")), json!({"value": "CAM 1"}));
-        assert_eq!(value_of(&payload(&json!(-12.5))), json!(-12.5));
     }
 
     #[test]

@@ -1,24 +1,27 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The other way round: IS-07 sources out there.
+//! TALLY IN: the node's one IS-07 receiver. It takes the IS-07 source of another node.
 //!
-//! WILD: every IS-07 sender heard (WebSocket and MQTT), from the NMOS nodes on Bonjour (_nmos-node._tcp) and the
-//! registries' Query API (_nmos-query._tcp), each with its current state from its Events API (ext_is_07_rest_api_url).
-//! Lazy: looked for only while the face shows (every 3 s).
+//! IS-05 connects it (PATCH staged, activate_immediate), or a pick on the face does. It subscribes over the sender's
+//! WebSocket, sends health each 5 s, and shows the state as it comes.
 //!
-//! TALLY IN: the node's one IS-07 receiver. Connected by IS-05 (PATCH staged, activate_immediate) or by a pick on the
-//! face; it subscribes over the sender's WebSocket, says health every 5 s and shows the state as it comes.
+//! Why it is a separate file: it is the receiving side of IS-07. conn.rs calls follow() after each activation; lib.rs
+//! and plugin.rs call status() and pick(). WILD (the list of other senders) is in wild.rs; this file re-exports it.
 
-use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use serde_json::{json, Value};
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tungstenite::{Error, Message};
 
+pub use crate::wild::{run_wild, wild};
+
+/// The state of TALLY IN: what is active, the connection, and the last value received.
+///
+/// Why: status() shows it, and the receive thread writes it.
 #[derive(Default, Clone)]
 struct Rx {
-    /// what is active (the IS-05 receiver's active, conn.rs)
+    /// What is active (the IS-05 receiver's active, conn.rs).
     active: Value,
     connected: bool,
     label: String,
@@ -30,18 +33,21 @@ struct Rx {
     received: u64,
 }
 
+/// Gives the one TALLY IN state. Why: follow(), status() and the receive thread share it.
 fn rx() -> &'static Mutex<Rx> {
     static R: OnceLock<Mutex<Rx>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(Rx::default()))
 }
 
-/// the connection now; a new one makes the old thread stop
+/// The number of the current connection. Why: a new connection makes the old thread stop.
 static GEN: AtomicU64 = AtomicU64::new(0);
 
+/// Gives the time of the last activation. Why: node.rs gives the receiver this version.
 pub fn since() -> f64 {
     rx().lock().unwrap().since
 }
 
+/// Gives TALLY IN's state for GET /api/is07 and the devices list. Why: the face shows what TALLY IN takes.
 pub fn status() -> Value {
     let r = rx().lock().unwrap();
     let tp = &r.active["transport_params"][0];
@@ -50,7 +56,9 @@ pub fn status() -> Value {
            "event_type": r.event_type, "at": r.at, "error": r.error, "received": r.received})
 }
 
-/// TALLY IN's active changed (an IS-05 activation): connect to it, or let go.
+/// Follows a change of TALLY IN's active (an IS-05 activation): connects to the new sender, or lets go.
+///
+/// Why: conn.rs calls it after each activation of the receiver.
 pub fn follow(active: &Value) {
     let mut r = rx().lock().unwrap();
     r.active = active.clone();
@@ -66,7 +74,9 @@ pub fn follow(active: &Value) {
     }
 }
 
-/// The face's pick: {sender_id, connection_uri, source_id, rest} (null: off), an immediate IS-05 activation.
+/// Applies the face's pick {sender_id, connection_uri, source_id, rest} (null: off) as an immediate IS-05 activation.
+///
+/// Why: a pick on the face and a PATCH from a controller go through the same IS-05 path.
 pub fn pick(d: &Value) -> Result<Value, String> {
     let id = crate::node::receiver_id();
     let body = if d.is_null() {
@@ -79,21 +89,26 @@ pub fn pick(d: &Value) -> Result<Value, String> {
     if code < 300 { Ok(v) } else { Err(v["error"].as_str().unwrap_or("refused").to_string()) }
 }
 
+/// Changes the state only when connection `g` is still the current one. Why: an old thread must not write.
 fn note(g: u64, f: impl FnOnce(&mut Rx)) {
     if GEN.load(Ordering::SeqCst) == g {
         f(&mut rx().lock().unwrap());
     }
 }
 
-fn agent() -> ureq::Agent {
+/// Makes the HTTP agent (2 s time limit). Why: the receive thread and WILD read Events APIs with it.
+pub(crate) fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new().timeout(Duration::from_secs(2)).build()
 }
 
-/// TALLY IN, connected: subscribe, health every 5 s, take each state; again after 5 s if it drops.
+/// The receive thread of connection `g`: subscribe, send health each 5 s, take each state. When the connection
+/// drops, it connects again after 5 s.
+///
+/// Why: follow() starts it for each new active sender.
 fn receive(g: u64, tp: Value) {
     let uri = tp["connection_uri"].as_str().unwrap_or("").to_string();
     let src = tp["ext_is_07_source_id"].as_str().unwrap_or("").to_string();
-    // the label and the state from the Events API first (in step from the start)
+    // Read the state from the Events API first, so that TALLY IN is in step from the start.
     if let Some(rest) = tp["ext_is_07_rest_api_url"].as_str() {
         let rest = rest.trim_end_matches('/');
         if let Ok(s) = get_json(&agent(), &format!("{rest}/state")).ok_or(()) {
@@ -153,120 +168,9 @@ fn receive(g: u64, tp: Value) {
     }
 }
 
-// ---- WILD ----
-
-static WILD: Mutex<Vec<Value>> = Mutex::new(Vec::new());
-
-pub fn wild() -> Value {
-    json!(*WILD.lock().unwrap())
-}
-
-/// Bonjour: (fullname → base url) of nodes and of query APIs
-fn heard() -> &'static Mutex<(HashMap<String, String>, HashMap<String, String>)> {
-    static H: OnceLock<Mutex<(HashMap<String, String>, HashMap<String, String>)>> = OnceLock::new();
-    H.get_or_init(|| Mutex::new((HashMap::new(), HashMap::new())))
-}
-
-fn browse(ty: &'static str, query: bool) {
-    let Some(d) = crate::node::mdns() else { return };
-    let Ok(rx) = d.browse(ty) else { return };
-    while let Ok(ev) = rx.recv() {
-        match ev {
-            mdns_sd::ServiceEvent::ServiceResolved(info) => {
-                let Some(ip) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()).or_else(|| info.get_addresses_v4().into_iter().next()) else { continue };
-                let url = format!("http://{ip}:{}", info.get_port());
-                let mut h = heard().lock().unwrap();
-                if query { &mut h.1 } else { &mut h.0 }.insert(info.get_fullname().to_string(), url);
-            }
-            mdns_sd::ServiceEvent::ServiceRemoved(_, full) => {
-                let mut h = heard().lock().unwrap();
-                h.0.remove(&full);
-                h.1.remove(&full);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn get_json(a: &ureq::Agent, url: &str) -> Option<Value> {
+/// Gets one URL as JSON, or None. Why: the receive thread and WILD read Events and NMOS APIs with it.
+pub(crate) fn get_json(a: &ureq::Agent, url: &str) -> Option<Value> {
     serde_json::from_str(&a.get(url).call().ok()?.into_string().ok()?).ok()
-}
-
-/// IS-07 senders of one node or query API: (sender, its flow, its device).
-fn senders_at(a: &ureq::Agent, base: &str, query: bool) -> Vec<(Value, Option<Value>, Option<Value>)> {
-    let root = if query { format!("{base}/x-nmos/query/v1.3") } else { format!("{base}/x-nmos/node/v1.3") };
-    let Some(Value::Array(senders)) = get_json(a, &format!("{root}/senders")) else { return vec![] };
-    let senders: Vec<Value> = senders.into_iter().filter(|s| s["transport"].as_str().is_some_and(|t| t.starts_with("urn:x-nmos:transport:websocket") || t.starts_with("urn:x-nmos:transport:mqtt"))).collect();
-    if senders.is_empty() {
-        return vec![];
-    }
-    let flows: Vec<Value> = get_json(a, &format!("{root}/flows")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let devices: Vec<Value> = get_json(a, &format!("{root}/devices")).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    senders
-        .into_iter()
-        .map(|s| {
-            let f = flows.iter().find(|f| f["id"] == s["flow_id"]).cloned();
-            let d = devices.iter().find(|d| d["id"] == s["device_id"]).cloned();
-            (s, f, d)
-        })
-        .collect()
-}
-
-/// Looks while the face shows: every IS-07 sender out there, with its state.
-pub fn run_wild() {
-    for (ty, q) in [("_nmos-node._tcp.local.", false), ("_nmos-query._tcp.local.", true)] {
-        std::thread::Builder::new().name("is07-browse".into()).spawn(move || browse(ty, q)).ok();
-    }
-    let a = agent();
-    // sender id → its transport params (they do not change often)
-    let mut params: HashMap<String, (Value, Instant)> = HashMap::new();
-    let me = crate::node::node_id();
-    loop {
-        std::thread::sleep(Duration::from_secs(3));
-        if wbs_common::is_shutting_down() {
-            return;
-        }
-        if wbs_common::now_f64() - crate::state().lock().unwrap().watched_at > 10.0 {
-            continue;
-        }
-        let (nodes, queries) = {
-            let h = heard().lock().unwrap();
-            (h.0.values().cloned().collect::<Vec<_>>(), h.1.values().cloned().collect::<Vec<_>>())
-        };
-        let mut found: Map<String, Value> = Map::new();
-        let list = queries.iter().map(|q| (q, true)).chain(nodes.iter().map(|n| (n, false)));
-        for (base, q) in list {
-            for (s, f, d) in senders_at(&a, base, q) {
-                let id = s["id"].as_str().unwrap_or("").to_string();
-                if id.is_empty() || found.contains_key(&id) || d.as_ref().is_some_and(|d| d["node_id"] == me.as_str()) || found.len() >= 200 {
-                    continue;
-                }
-                let ctrl = d.as_ref().and_then(|d| d["controls"].as_array().and_then(|c| c.iter().find(|c| c["type"].as_str().is_some_and(|t| t.starts_with("urn:x-nmos:control:sr-ctrl"))).and_then(|c| c["href"].as_str().map(String::from))));
-                let fresh = params.get(&id).is_some_and(|(_, t)| t.elapsed() < Duration::from_secs(60));
-                if !fresh {
-                    if let Some(href) = &ctrl {
-                        let url = format!("{}/single/senders/{id}/active", href.trim_end_matches('/'));
-                        if let Some(act) = get_json(&a, &url) {
-                            params.insert(id.clone(), (act["transport_params"][0].clone(), Instant::now()));
-                        }
-                    }
-                }
-                let tp = params.get(&id).map(|(t, _)| t.clone()).unwrap_or(Value::Null);
-                let rest = tp["ext_is_07_rest_api_url"].as_str().map(|r| r.trim_end_matches('/').to_string());
-                let st = rest.as_ref().and_then(|r| get_json(&a, &format!("{r}/state")));
-                found.insert(id.clone(), json!({
-                    "sender_id": id, "label": s["label"], "description": s["description"],
-                    "transport": s["transport"].as_str().unwrap_or("").rsplit(':').next(),
-                    "event_type": f.as_ref().map(|f| f["event_type"].clone()).unwrap_or(Value::Null),
-                    "connection_uri": tp["connection_uri"], "broker": tp["destination_host"], "topic": tp["broker_topic"],
-                    "source_id": tp["ext_is_07_source_id"], "rest": rest,
-                    "value": st.as_ref().map(|s| crate::value_of(&s["payload"])).unwrap_or(Value::Null),
-                    "from": base,
-                }));
-            }
-        }
-        *WILD.lock().unwrap() = found.into_iter().map(|(_, v)| v).collect();
-    }
 }
 
 #[cfg(test)]

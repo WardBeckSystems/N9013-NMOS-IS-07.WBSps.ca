@@ -1,8 +1,12 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-07 WebSocket (urn:x-nmos:transport:websocket), the emitter side. A receiver connects to the senders'
-//! connection_uri and sends {"command": "subscription", "sources": [ids]}: it gets each source's state at once, then
-//! every change. {"command": "health", "timestamp": t} every 5 s is answered with a health message; with no health
-//! for 12 s the connection is closed. A source switched off over IS-05 (master_enable false) sends nothing.
+//! The IS-07 WebSocket (urn:x-nmos:transport:websocket), the sending side.
+//!
+//! A receiver connects to the senders' connection_uri and sends {"command": "subscription", "sources": [ids]}. It gets
+//! the state of each source at once, then each change. The receiver sends {"command": "health", "timestamp": t} each
+//! 5 s, and gets a health message back. When no health comes for 12 s, the connection closes. A source that IS-05
+//! switched off (master_enable false) sends nothing.
+//!
+//! Why it is a separate file: it is the WebSocket transport alone. node.rs accepts the connections and calls serve().
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -11,18 +15,21 @@ use std::net::TcpStream;
 use std::time::{Duration, Instant};
 use tungstenite::{Error, Message};
 
+/// The time without a health command after which the connection closes. Why: IS-07 closes a silent receiver.
 const HEALTH_GONE: Duration = Duration::from_secs(12);
 
-/// WebSocket receivers connected now
+/// The number of WebSocket receivers connected now. Why: GET /api/is07 and the devices list show it.
 pub static CONNECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Answer one command (None: nothing to send back). The sources asked for go into `subs`.
+/// Answers one command, and gives the messages to send back (none: an empty list). The sources asked for go into `subs`.
+///
+/// Why: serve() calls it for each text message. A test calls it without a socket.
 pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
     let Ok(d) = serde_json::from_str::<Value>(text) else { return vec![] };
     match d["command"].as_str() {
         Some("subscription") => {
             *subs = d["sources"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
-            // each source's state at once, so the receiver is in step from the start
+            // Send the state of each source at once, so that the receiver is in step from the start.
             subs.iter().filter_map(|s| crate::find_source(s)).filter(|t| crate::node::sender_on(&t.ids().0, false)).map(|t| t.state().to_string()).collect()
         }
         Some("health") => {
@@ -33,7 +40,9 @@ pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
     }
 }
 
-/// One WebSocket connection, until it closes or falls silent.
+/// Serves one WebSocket connection until it closes or goes silent.
+///
+/// Why: node.rs starts one thread with it for each receiver that connects.
 pub fn serve(c: TcpStream) {
     let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
     let peer = c.peer_addr().map(|a| a.to_string()).unwrap_or_default();
@@ -73,7 +82,7 @@ pub fn serve(c: TcpStream) {
             }
         }
         if health.elapsed() > HEALTH_GONE || wbs_common::is_shutting_down() {
-            // a shutdown message went down `changes` first (lib.rs shutdown)
+            // A shutdown message went through `changes` first (lib.rs shutdown).
             let _ = ws.close(None);
             let _ = ws.flush();
             break;

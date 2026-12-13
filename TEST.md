@@ -1,0 +1,30 @@
+# Test: NMOS IS-07
+
+## Automated test
+
+Run this command in the XTM ([XTM.WBSps.ca](https://github.com/WardBeckSystems/XTM.WBSps.ca)):
+
+```sh
+node tools/module-test.mjs NMOS-IS-07.WBSps.ca
+```
+
+The command uses [test/module-test.json](test/module-test.json). It checks these items:
+
+| Check | What it checks |
+|---|---|
+| `cargo test -p wbs-is07` | A change is one event and a repeat is none. Objects are not tallies. The state message is IS-07 (TAI time, 36-character ids). Numbers go in hundredths. The devices list (node, TALLY IN, MQTT). A tally is a data source, flow and WebSocket sender. HTTP and the WebSocket on a real socket (subscription, state, change, health). master_enable off and on. IS-05: an immediate activation resolves "auto"; bad PATCHes give 400; a scheduled activation gives 202, then 423. A TALLY IN pick is an IS-05 activation. SIG at −50 dBFS. The parameters' types (range, unit, enum values). The MQTT packets. The WebSocket commands. |
+| `GET /api/is07` (only when the Tap answers) | The keys `node`, `mqtt`, `rev`, `count`, `subscribers`, `tallies`, `events`, `wild`, `rx` |
+
+## Test by hand
+
+1. Open MOIP → DISCOVERY → IS-07. Make sure that NODE shows REG (with a registry) or P2P, and the number of tallies.
+2. Play audio into an MXL flow. Make sure that a SIG module shows `SIG · <flow>` lit, and that PIPE shows the change.
+3. Run the NMOS toolkit (TOOLKIT key). Open TESTING and run IS-07-01 against `http://<host>:9013`. Make sure that no
+   test fails.
+4. Connect an IS-07 WebSocket receiver (for example the nmos-js controller). Make sure that WS lights and that the
+   receiver gets the states.
+5. With a second node on the network, make sure that WILD lists its IS-07 senders. Press RX on one. Make sure that
+   TALLY IN shows CONNECTED and its value. Press × and make sure that it lets go.
+
+Last test by hand: per the README, AMWA nmos-testing in a network namespace of its own gave IS-04-01 47 pass,
+IS-05-01 57 pass, IS-07-01 17 pass, none failing (date not recorded).

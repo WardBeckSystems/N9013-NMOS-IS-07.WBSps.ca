@@ -1,9 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-07 MQTT transport (urn:x-nmos:transport:mqtt): a small MQTT 3.1.1 client (QoS 0) to the broker named by
-//! WBS_IS07_MQTT=host[:port] or heard on Bonjour (_nmos-mqtt._tcp). Every state is published RETAINED on
-//! x-nmos/events/1.0/{source_id}/{event_type}, so a late joiner has it at once; connection_status {active: true} on
-//! connecting, and the broker publishes the Last Will {active: false} if the TAP drops off. While it is connected each
-//! tally has an MQTT sender beside its WebSocket one.
+//! The IS-07 MQTT transport (urn:x-nmos:transport:mqtt): a small MQTT 3.1.1 client (QoS 0).
+//!
+//! The client connects to the broker that WBS_IS07_MQTT=host[:port] names, or to the one heard on Bonjour
+//! (_nmos-mqtt._tcp). It publishes each state RETAINED on x-nmos/events/1.0/{source_id}/{event_type}, so that a
+//! receiver that joins late has it at once. On connect, it publishes connection_status {active: true}. When the Tap
+//! drops off, the broker publishes the Last Will {active: false}. While the client is connected, each tally has an
+//! MQTT sender beside its WebSocket sender.
+//!
+//! Why it is a separate file: it is the MQTT transport alone. lib.rs starts run(); node.rs lists the MQTT senders.
 
 use serde_json::{json, Value};
 use std::io::{ErrorKind, Read, Write};
@@ -14,22 +18,28 @@ use std::time::{Duration, Instant};
 
 use crate::Tally;
 
+/// True while the client is connected. Why: node.rs lists the MQTT senders only then.
 static CONNECTED: AtomicBool = AtomicBool::new(false);
+/// The number of messages published. Why: GET /api/is07 shows it.
 static PUBLISHED: AtomicU64 = AtomicU64::new(0);
-/// when it last connected or dropped (the MQTT senders' version)
+/// The time when the client last connected or dropped. Why: it is the version of the MQTT senders.
 static SINCE: Mutex<f64> = Mutex::new(0.0);
+/// The broker heard on Bonjour. Why: broker() uses it when WBS_IS07_MQTT is not set.
 static HEARD: Mutex<Option<(String, u16)>> = Mutex::new(None);
+/// The last error of a session. Why: GET /api/is07 shows it; the log gets each new error one time.
 static ERROR: Mutex<Option<String>> = Mutex::new(None);
 
+/// Tells if the client is connected. Why: the node and the devices list need it.
 pub fn connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
 }
 
+/// Gives the time when the client last connected or dropped. Why: node.rs gives the MQTT senders this version.
 pub fn since() -> f64 {
     *SINCE.lock().unwrap()
 }
 
-/// The broker: WBS_IS07_MQTT, else the one heard on Bonjour.
+/// Gives the broker: WBS_IS07_MQTT, else the one heard on Bonjour. Why: run() connects to it; node.rs shows it.
 pub fn broker() -> Option<(String, u16)> {
     if let Ok(v) = std::env::var("WBS_IS07_MQTT") {
         let v = v.trim().trim_start_matches("mqtt://");
@@ -41,30 +51,36 @@ pub fn broker() -> Option<(String, u16)> {
     HEARD.lock().unwrap().clone()
 }
 
+/// Gives the topic of a tally: x-nmos/events/1.0/{source_id}/{event_type}. Why: IS-07 over MQTT uses this topic.
 pub fn topic(t: &Tally) -> String {
     format!("x-nmos/events/1.0/{}/{}", t.ids().0, t.event_type())
 }
 
-/// The topic of a source by its id.
+/// Gives the topic of a source by its id (boolean when the source is not known). Why: IS-05 shows each sender's topic.
 pub fn topic_of(src: &str) -> String {
     crate::find_source(src).map(|t| topic(&t)).unwrap_or_else(|| format!("x-nmos/events/1.0/{src}/boolean"))
 }
 
+/// Gives the node's connection_status topic. Why: the client publishes its state and its Last Will on it.
 pub fn status_topic() -> String {
     format!("x-nmos/events/1.0/{}/connection_status", crate::node::node_id())
 }
 
+/// Gives the client's state: broker, connected, published, error. Why: GET /api/is07 shows it.
 pub fn status() -> Value {
     json!({"broker": broker().map(|(h, p)| format!("{h}:{p}")), "connected": connected(), "published": PUBLISHED.load(Ordering::Relaxed),
            "error": ERROR.lock().unwrap().clone()})
 }
 
+/// Writes an MQTT UTF-8 string (2-byte length, then the bytes). Why: each packet uses it.
 fn utf8(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u16).to_be_bytes());
     out.extend_from_slice(s.as_bytes());
 }
 
-/// A control packet: its type byte, the remaining length (variable), the rest.
+/// Gives a control packet: its type byte, the remaining length (variable length), and the rest.
+///
+/// Why: CONNECT and PUBLISH use it.
 fn packet(first: u8, rest: &[u8]) -> Vec<u8> {
     let mut out = vec![first];
     let mut n = rest.len();
@@ -83,11 +99,12 @@ fn packet(first: u8, rest: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Gives the CONNECT packet (3.1.1, clean session, a retained Last Will, QoS 0). Why: session() sends it first.
 pub fn connect_packet(client: &str, will_topic: &str, will: &str, keepalive: u16) -> Vec<u8> {
     let mut v = Vec::new();
     utf8(&mut v, "MQTT");
-    v.push(4); // 3.1.1
-    v.push(0x02 | 0x04 | 0x20); // clean session, will, will retain (QoS 0)
+    v.push(4); // 3.1.1.
+    v.push(0x02 | 0x04 | 0x20); // Clean session, will, will retain (QoS 0).
     v.extend_from_slice(&keepalive.to_be_bytes());
     utf8(&mut v, client);
     utf8(&mut v, will_topic);
@@ -95,6 +112,7 @@ pub fn connect_packet(client: &str, will_topic: &str, will: &str, keepalive: u16
     packet(0x10, &v)
 }
 
+/// Gives a PUBLISH packet (QoS 0). Why: session() publishes each state with it.
 pub fn publish_packet(topic: &str, payload: &str, retain: bool) -> Vec<u8> {
     let mut v = Vec::new();
     utf8(&mut v, topic);
@@ -102,10 +120,12 @@ pub fn publish_packet(topic: &str, payload: &str, retain: bool) -> Vec<u8> {
     packet(0x30 | if retain { 1 } else { 0 }, &v)
 }
 
+/// Gives the connection_status message. Why: the client publishes {active: true}; the Last Will is {active: false}.
 fn status_msg(active: bool) -> String {
     json!({"message_type": "connection_status", "active": active}).to_string()
 }
 
+/// Browses _nmos-mqtt._tcp, and keeps the last broker heard. Why: an NMOS broker announces itself on Bonjour.
 fn browse() {
     let Some(d) = crate::node::mdns() else { return };
     let Ok(rx) = d.browse("_nmos-mqtt._tcp.local.") else { return };
@@ -120,13 +140,16 @@ fn browse() {
     }
 }
 
+/// Sets the connected flag, and the time when it changed. Why: the MQTT senders' version follows each change.
 fn set_connected(on: bool) {
     if CONNECTED.swap(on, Ordering::Relaxed) != on {
         *SINCE.lock().unwrap() = wbs_common::now_f64();
     }
 }
 
-/// Connected to a broker: publish until it drops.
+/// Connects to a broker, publishes each state, then each change until the connection drops.
+///
+/// Why: run() calls it for each connection. It sends PINGREQ to keep the connection open.
 fn session(host: &str, port: u16) -> Result<(), String> {
     let mut c = TcpStream::connect_timeout(
         &std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| e.to_string())?.next().ok_or("no address")?,
@@ -156,7 +179,7 @@ fn session(host: &str, port: u16) -> Result<(), String> {
     loop {
         if wbs_common::is_shutting_down() {
             let _ = c.write_all(&publish_packet(&status_topic(), &status_msg(false), true));
-            let _ = c.write_all(&[0xe0, 0]); // DISCONNECT
+            let _ = c.write_all(&[0xe0, 0]); // DISCONNECT.
             return Ok(());
         }
         match changes.recv_timeout(Duration::from_millis(500)) {
@@ -173,9 +196,9 @@ fn session(host: &str, port: u16) -> Result<(), String> {
         }
         if ping.elapsed() > Duration::from_secs(30) {
             ping = Instant::now();
-            c.write_all(&[0xc0, 0]).map_err(|e| e.to_string())?; // PINGREQ
+            c.write_all(&[0xc0, 0]).map_err(|e| e.to_string())?; // PINGREQ.
         }
-        // PINGRESPs and anything else the broker says: read and let go
+        // Read PINGRESP and each other packet from the broker, and drop them.
         match c.read(&mut sink) {
             Ok(0) => return Err("the broker closed".into()),
             Ok(_) => {}
@@ -185,7 +208,9 @@ fn session(host: &str, port: u16) -> Result<(), String> {
     }
 }
 
-/// The MQTT thread: a broker when there is one, again 5 s after it drops.
+/// The MQTT thread: it connects to a broker when there is one, and again 5 s after the connection drops.
+///
+/// Why: lib.rs start() starts it when the node serves.
 pub fn run() {
     static B: OnceLock<()> = OnceLock::new();
     B.get_or_init(|| {
@@ -216,7 +241,7 @@ mod tests {
     fn remaining_length_is_variable() {
         let p = publish_packet("t", &"x".repeat(200), true);
         assert_eq!(p[0], 0x31);
-        // 2 + 1 + 200 = 203 = 0xcb 0x01
+        // 2 + 1 + 200 = 203 = 0xcb 0x01.
         assert_eq!(&p[1..3], &[0xcb, 0x01]);
         let c = connect_packet("c", "w", "{}", 60);
         assert_eq!(c[0], 0x10);

@@ -16,24 +16,46 @@ Each tally is one IS-07 event source, flow and sender on this module's own NMOS 
 | :9013 (`WBS_IS07_PORT`) | |
 |---|---|
 | `/x-nmos/node/v1.3/` | IS-04: sources and flows `urn:x-nmos:format:data`, `application/json`, `event_type`; senders `urn:x-nmos:transport:websocket` (and `:mqtt` with a broker); receiver TALLY IN |
-X
+| `/x-nmos/connection/v1.1/` | IS-05: `staged` / `active` (PATCH, immediate and scheduled activations, 423 while one is pending), `constraints`, `transporttype`, bulk POST; for each sender and TALLY IN |
 | `/x-nmos/events/v1.0/sources/{id}/type`, `/state` | IS-07 Events API |
 | `ws://…:9013/x-nmos/events/v1.0/ws` | IS-07 WebSocket: `subscription`, `state`, `health` (closed after 12 s without), `shutdown` |
 | MQTT | `WBS_IS07_MQTT=host:port` or `_nmos-mqtt._tcp`: state retained on `x-nmos/events/1.0/{source_id}/{event_type}`, `connection_status` with a Last Will |
 
 Registered with an NMOS registry when one is heard (`_nmos-register._tcp`), else advertised peer to peer
 (`_nmos-node._tcp`). WILD lists the IS-07 senders out there with their state; RX takes one into TALLY IN.
-AMWA nmos-testing (in a network namespace of its own, so no other node on the LAN answers its registry): IS-04-01 47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing.
-Under `WBS_DRY_RUN` no node is served (`WBS_IS07_LIVE=1` serves it anyway).
+AMWA nmos-testing (in a network namespace of its own, so that no other node on the LAN answers its registry): IS-04-01
+47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing. Under `WBS_DRY_RUN`, or when the install profile announces
+nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).## Files
 
-| The TAP's API (:8467) | |
+| File | Job |
 |---|---|
-| `GET /api/is07[?since=rev]` | `{node, mqtt, rev, count, subscribers, tallies, events, wild, rx}` |
-| `POST /api/is07` | `{lamps: {path: {label, group, value}}}` from the face; `{rx: {sender_id, connection_uri, source_id, rest} \| null}` |
+| `rust/src/lib.rs` | The crate root: the store of tallies, `GET`/`POST /api/is07`, the devices list, the start and the shutdown |
+| `rust/src/tally.rs` | One tally and its IS-07 messages (state, payload, type), its ids and the TAI times |
+| `rust/src/node.rs` | The NMOS node's resources and routes (IS-04 Node API, IS-05, IS-07 Events API) |
+| `rust/src/http.rs` | The node's HTTP/1.1 listener on :9013 (and the WebSocket upgrade) |
+| `rust/src/registrar.rs` | The registration with a registry, or the advertisement peer to peer |
+| `rust/src/conn.rs` | The IS-05 Connection API: staged, active, activations, bulk |
+| `rust/src/wsock.rs` | The IS-07 WebSocket, the sending side |
+| `rust/src/mqtt.rs` | The IS-07 MQTT client |
+| `rust/src/rx.rs` | TALLY IN, the node's IS-07 receiver |
+| `rust/src/wild.rs` | WILD: the IS-07 senders of other nodes, with their state |
+| `rust/src/sig.rs` | The SIG tallies (signal on each MXL flow) |
+| `rust/src/params.rs` | The Tap's parameter registry as typed tallies |
+| `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the start |
+| `rust/build.rs` | Writes the plugin's endpoint catalogue |
+| `web/index.ts` | The face: the NMOS IS-07 tab of DISCOVERY (`Is07View`) |
+| `web/tally.ts` | The page's lamp and key reporter (`startTally`; no XTM file calls it since XTM commit e74af0e) |
+| `web/is07.css` | The face's styles |
+| `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 
-| Folder | |
-|---|---|
-| `rust/` | the Tap plugin (crate `wbs-is07`), mounted in the Ward-Beck Audio Tap as `modules/NMOS-IS-07.WBSps.ca` |
-| `web/` | `tally.ts` (every lamp and key reported) and the NMOS IS-07 tab of DISCOVERY (`index.ts`, `is07.css`), mounted in the XTM as `NMOS-IS-07.WBSps.ca/` |
+The face imports the NMOS TOOLKIT key through the XTM shell (`src/modules/nmos.ts`), not from NMOS-IS-04.WBSps.ca.
 
-© 2016 Tony Kuzub. Ward-Beck Systems is a trademark. Licensed under the Apache License 2.0; maintainer: i@like.audio
+## Mounted
+
+- Tap: `modules/NMOS-IS-07.WBSps.ca` (crate `wbs-is07`).
+- XTM: `NMOS-IS-07.WBSps.ca/` (`Is07View` in `src/views/discovery-view.ts`).
+
+## Licence
+
+Licensed under the Apache License 2.0 (see LICENSE and NOTICE). © 2016 Tony Kuzub, contributor and maintainer
+(i@like.audio). Ward-Beck Systems is a trademark.
