@@ -24,9 +24,10 @@
 
 import { shownEvery } from '../../src/modules/visible-loop';
 import { mountToolkit } from '../../src/modules/nmos';
+import { tapBase } from '../../src/core/tap-base';
 
 /** The Tap's address. Why: the face reads and writes /api/is07 on the local Tap. */
-const DAEMON = 'http://localhost:8467';
+const DAEMON = tapBase();
 /** The time between two polls, in ms. Why: tallies change fast; the poll runs only while the view shows. */
 const POLL_MS = 1000;
 /** Escapes text for HTML. Why: labels and values come from the network and go into innerHTML. */
