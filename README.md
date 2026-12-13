@@ -29,8 +29,7 @@ nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in 
 
 | File | Job |
 |---|---|
-| `rust/src/lib.rs` | The crate root: the store of tallies, `GET`/`POST /api/is07`, the devices list, the start and the shutdown |
-| `rust/src/tally.rs` | One tally and its IS-07 messages (state, payload, type), its ids and the TAI times |
+| `rust/src/lib.rs` | The crate root: `GET`/`POST /api/is07`, the devices list, the start and the shutdown |
 | `rust/src/node.rs` | The NMOS node's resources and routes (IS-04 Node API, IS-05, IS-07 Events API) |
 | `rust/src/http.rs` | The node's HTTP/1.1 listener on :9013 (and the WebSocket upgrade) |
 | `rust/src/registrar.rs` | The registration with a registry, or the advertisement peer to peer |
@@ -46,6 +45,10 @@ nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in 
 | `web/index.ts` | The face: the NMOS IS-07 tab of DISCOVERY (`Is07View`) |
 | `web/is07.css` | The face's styles |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
+
+The store of tallies and one tally's IS-07 messages (state, payload, type, ids, TAI times) are the library
+`wbs-tally` (the Tap's `utils/tally`), so that SNMP reads the same one store without a dependency on this plugin
+(Ward-Beck-Audio-Tap #19). `lib.rs` re-exports it.
 
 The face imports the NMOS TOOLKIT key through the XTM shell (`src/modules/nmos.ts`), not from NMOS-IS-04.WBSps.ca.
 
