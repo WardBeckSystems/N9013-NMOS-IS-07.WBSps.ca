@@ -67,6 +67,10 @@ pub fn status() -> Value {
 
 /// Browses one registry type, and keeps each v1.3 HTTP registry heard. Why: the registrar picks from them.
 pub(crate) fn browse_registries(ty: &'static str) {
+    // Local only (Tap #9): no Bonjour browse.
+    if !wbs_common::profile::receive() {
+        return;
+    }
     let Some(d) = mdns() else { return };
     let Ok(rx) = d.browse(ty) else { return };
     while let Ok(ev) = rx.recv() {
@@ -117,8 +121,12 @@ fn resources() -> Vec<(&'static str, String, String, Value)> {
 ///
 /// Why: without a registry, controllers find the node by this advertisement.
 fn advertise(on: bool) {
-    let Some(d) = mdns() else { return };
     let mut m = ADVERTISED.lock().unwrap();
+    // Nothing to withdraw: no Bonjour daemon (it joins 224.0.0.251; Tap #9 local only).
+    if !on && m.is_none() {
+        return;
+    }
+    let Some(d) = mdns() else { return };
     if on && m.is_none() {
         let props = [("api_proto", "http"), ("api_ver", "v1.3"), ("api_auth", "false"), ("pri", "100")];
         let name = format!("Ward-Beck Tap IS-07 {}", crate::host_name());

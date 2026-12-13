@@ -343,7 +343,10 @@ pub fn start() {
     node::serve();
     std::thread::Builder::new().name("is07-mqtt".into()).spawn(mqtt::run).ok();
     std::thread::Builder::new().name("is07-sig".into()).spawn(sig::run).ok();
-    std::thread::Builder::new().name("is07-wild".into()).spawn(rx::run_wild).ok();
+    // Local only (Tap #9), with announce forced on: the node serves, but it does not listen for the wild tallies.
+    if wbs_common::profile::receive() {
+        std::thread::Builder::new().name("is07-wild".into()).spawn(rx::run_wild).ok();
+    }
 }
 
 /// Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 ms.

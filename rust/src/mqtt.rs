@@ -127,6 +127,10 @@ fn status_msg(active: bool) -> String {
 
 /// Browses _nmos-mqtt._tcp, and keeps the last broker heard. Why: an NMOS broker announces itself on Bonjour.
 fn browse() {
+    // Local only (Tap #9): no Bonjour browse.
+    if !wbs_common::profile::receive() {
+        return;
+    }
     let Some(d) = crate::node::mdns() else { return };
     let Ok(rx) = d.browse("_nmos-mqtt._tcp.local.") else { return };
     while let Ok(ev) = rx.recv() {

@@ -32,6 +32,10 @@ fn heard() -> &'static Mutex<(HashMap<String, String>, HashMap<String, String>)>
 
 /// Browses one Bonjour service type, and adds or removes its base URLs. Why: run_wild() starts one for each type.
 fn browse(ty: &'static str, query: bool) {
+    // Local only (Tap #9): no Bonjour browse.
+    if !wbs_common::profile::receive() {
+        return;
+    }
     let Some(d) = crate::node::mdns() else { return };
     let Ok(rx) = d.browse(ty) else { return };
     while let Ok(ev) = rx.recv() {
