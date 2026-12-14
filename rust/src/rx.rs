@@ -168,9 +168,19 @@ fn receive(g: u64, tp: Value) {
     }
 }
 
-/// Gets one URL as JSON, or None. Why: the receive thread and WILD read Events and NMOS APIs with it.
+/// The most bytes get_json() reads of one answer. Why: Tap #37, a node listing thousands of senders.
+const GET_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Gets one URL as JSON, or None (also when the answer is over GET_LIMIT). Why: the receive thread and WILD read
+/// Events and NMOS APIs with it.
 pub(crate) fn get_json(a: &ureq::Agent, url: &str) -> Option<Value> {
-    serde_json::from_str(&a.get(url).call().ok()?.into_string().ok()?).ok()
+    use std::io::Read;
+    let mut buf = Vec::new();
+    a.get(url).call().ok()?.into_reader().take(GET_LIMIT + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > GET_LIMIT {
+        return None;
+    }
+    serde_json::from_slice(&buf).ok()
 }
 
 #[cfg(test)]
