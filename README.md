@@ -3,11 +3,11 @@
 <!-- made:top -->
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|
-| **N9013 NMOS IS-07 Node** | EVERY TALLY AS AN NMOS EVENT | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
-| **N9013 NMOS IS-07 Tallies** | THE TALLIES OF ONE VIEW THAT ARE ON | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
-| **N9013 NMOS IS-07 Pipe** | THE LAST CHANGES OF THE TALLIES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
-| **N9013 NMOS IS-07 Wild** | THE TALLIES OF OTHER NODES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
-| **N9013 NMOS IS-07 Tally In** | ONE TALLY FROM ANOTHER NODE | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Node** | EVERY TALLY AS AN NMOS EVENT | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Tallies** | THE TALLIES OF ONE VIEW THAT ARE ON | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Pipe** | THE LAST CHANGES OF THE TALLIES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Wild** | THE TALLIES OF OTHER NODES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Tally In** | ONE TALLY FROM ANOTHER NODE | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
 <!-- /made:top -->
 
 **N9013** is the NMOS IS-07 module of the Ward-Beck console. Its number is the port of its node. In the XTM:
@@ -194,7 +194,7 @@ The Tap answers on `http://localhost:8467`. The answers below are from a Tap wit
 <!-- made:hooks -->
 ### DSP and engine
 
-Crate [`wbs-is07`](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src)
+Crate [`wbs-is07`](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src)
 
 | Public item | What it does |
 |---|---|

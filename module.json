@@ -8,7 +8,7 @@
       "view": "discovery",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -25,7 +25,7 @@
       "view": "discovery",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -43,7 +43,7 @@
       "view": "discovery",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -60,7 +60,7 @@
       "view": "discovery",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
@@ -77,7 +77,7 @@
       "view": "discovery",
       "archive": null,
       "from": null,
-      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
       "engine": { "plugin": "is07", "device": "tally-in" },
       "io": { "in": "data", "out": "data" },
       "guide": [
