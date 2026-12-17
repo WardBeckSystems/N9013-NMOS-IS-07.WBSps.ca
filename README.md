@@ -1,5 +1,15 @@
 # NMOS IS-07 (N9013)
 
+<!-- made:top -->
+| Module | What it does | Live module | Archive document | Core code |
+|---|---|---|---|---|
+| **N9013 NMOS IS-07 Node** | EVERY TALLY AS AN NMOS EVENT | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Tallies** | THE TALLIES OF ONE VIEW THAT ARE ON | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Pipe** | THE LAST CHANGES OF THE TALLIES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Wild** | THE TALLIES OF OTHER NODES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Tally In** | ONE TALLY FROM ANOTHER NODE | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+<!-- /made:top -->
+
 **N9013** is the NMOS IS-07 module of the Ward-Beck console. Its number is the port of its node. In the XTM:
 NMOS → NMOS IS-07. It sends every channel-on lamp, lit lamp and selection key of the Ward-Beck console as an
 [AMWA IS-07](https://specs.amwa.tv/is-07/) tally event, and it hears the tallies of other nodes. The mic is on: `true`. There is signal: `true`.
@@ -28,6 +38,70 @@ AMWA nmos-testing (in a network namespace of its own, so that no other node on t
 47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing. Under `WBS_DRY_RUN`, or when the install profile announces
 nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).
 
+## Front
+
+<!-- made:front -->
+<img src="docs/front.png" alt="The front of the N9013 NMOS IS-07 Node" height="420">
+<img src="docs/front-n9013-nmos-is-07-tallies.png" alt="The front of the N9013 NMOS IS-07 Tallies" height="420">
+<img src="docs/front-n9013-is-07-pipe.png" alt="The front of the N9013 NMOS IS-07 Pipe" height="420">
+<img src="docs/front-n9013-is-07-wild.png" alt="The front of the N9013 NMOS IS-07 Wild" height="420">
+<img src="docs/front-n9013-is-07-tally-in.png" alt="The front of the N9013 NMOS IS-07 Tally In" height="420">
+<!-- /made:front -->
+
+## In its bucket
+
+<!-- made:bucket -->
+<img src="docs/bucket.png" alt="The whole bucket: DISCOVERY in the XTM" width="100%">
+<!-- /made:bucket -->
+
+## Its board
+
+<!-- made:board -->
+Hold the model number N9013 for 0.6 s: the board opens.
+
+<img src="docs/pcb.png" alt="The board: IN, GUIDE, CIRCUIT, SETTINGS, OUT" width="100%">
+<!-- /made:board -->
+
+## How to use
+
+<!-- made:use -->
+Open the XTM at [#discovery-4](https://xtm.wbsps.ca/#discovery-4). The [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) must run on the same computer.
+
+**N9013 NMOS IS-07 Node**
+
+1. WATCH REG or P2P turn green.
+2. TURN a channel on in the console.
+3. WATCH ON count the tallies that are on.
+4. WATCH WS turn green when a receiver connects.
+
+**N9013 NMOS IS-07 Tallies**
+
+1. TURN a channel on in the console.
+2. WATCH its line come in under its title.
+3. TURN the channel off.
+4. WATCH its line go away.
+
+**N9013 NMOS IS-07 Pipe**
+
+1. TURN a channel on in the console.
+2. WATCH its line come in at the top.
+3. WATCH the time on the line.
+
+**N9013 NMOS IS-07 Wild**
+
+1. WATCH the list fill with outside tallies.
+2. PUSH RX on a line.
+3. WATCH RX light. The receiver follows it.
+
+**N9013 NMOS IS-07 Tally In**
+
+1. PUSH RX on a sender in WILD.
+2. WATCH CONNECTED turn green.
+3. WATCH the top line. Green means on.
+4. PUSH × to let the sender go.
+5. WATCH the lines go away.
+<!-- /made:use -->
+
 ## Controls
 
 Each module has N9013 at the top right. The name at its foot tells them apart.
@@ -44,6 +118,165 @@ Each module has N9013 at the top right. The name at its foot tells them apart.
 | IS-07 TALLY IN | × | Lets the sender go |
 
 Without the Tap, IS-07 NODE shows **NO TAP**.
+
+## Ins and outs
+
+<!-- made:io -->
+In: data only, no audio; out: data only, no audio.
+<!-- /made:io -->
+
+## API
+
+<!-- made:api -->
+The Tap answers on `http://localhost:8467`. The answers below are from a Tap with no settings, cut where "…" stands. Send a body with `curl -s localhost:8467/<route> -d '<body>'`.
+
+**`GET /api/is07`**
+
+```json
+{
+  "node": {
+    "port": 9013,
+    "url": "http://192.0.2.20:9013",
+    "ws": "ws://192.0.2.20:9013/x-nmos/events/v1.0/ws",
+    "node_id": "c9187c42-b450-50b9-897d-2c219c73bf22",
+    "receiver_id": "1a8650f1-9dab-5214-a1eb-284cd859b0b3",
+    "live": false,
+    "mode": null,
+    "registry": null
+  },
+  "mqtt": { "broker": null, "connected": false, "published": 0, "error": null },
+  "rev": 500,
+  "head": 10461,
+  "more": true,
+  "count": 10461,
+  "subscribers": 0,
+  "since": 0,
+  "tallies": [
+    {
+      "path": "paging/zone1/busy",
+      "label": "PAGING ZONE 1 · BUSY",
+      "group": "PAGING",
+      "value": false,
+      "type": "boolean",
+      "…": "5 more keys"
+    },
+    "… 499 more"
+  ],
+  "events": [
+    { "at": 1797520000, "path": "racks/m466-48/out_db", "label": "M466.48 · OUT", "value": 0 },
+    "… 63 more"
+  ],
+  "wild": [],
+  "rx": {
+    "sender_id": null,
+    "active": false,
+    "connection_uri": null,
+    "source_id": null,
+    "connected": false,
+    "label": "",
+    "value": null,
+    "event_type": "",
+    "…": "3 more keys"
+  }
+}
+```
+
+**`POST /api/is07`**
+
+```jsonc
+{"advertise":true}
+   → { "rev": 10490, "boot": 1000000000 }
+```
+<!-- /made:api -->
+
+## Hooks and handles
+
+<!-- made:hooks -->
+### DSP and engine
+
+Crate [`wbs-is07`](https://github.com/WardBeckSystems/NMOS-IS-07.WBSps.ca/tree/main/rust/src)
+
+| Public item | What it does |
+|---|---|
+| `fn plug()` | Registers the IS-07 plugin with the host. |
+| `fn status(since: u64, limit: usize) -> Value` | GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN). |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a source of it), the TALLY IN receiver and the MQTT client. |
+| `fn live() -> bool` | Tells if the node serves: not when the install profile announces nothing (listen, local) or in a dry run. |
+| `fn start()` | Starts the module's threads: params, the node (and its registrar), MQTT, SIG and WILD. |
+| `fn shutdown()` | Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 ms. |
+
+### Face
+
+| Export | File | What it is |
+|---|---|---|
+| `class Is07View` | [web/index.ts](web/index.ts) | The IS-07 view: NODE, one module for each view, PIPE, WILD and TALLY IN. |
+
+`data-*` handles (the code looks for them): `data-is07-rx`, `data-nmos-kit`.
+
+`data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-is07-skip`, `data-rack-break`, `data-rack-group`.
+<!-- /made:hooks -->
+
+## Build with it
+
+<!-- made:build -->
+The crate `wbs-is07` is a member of the workspace of the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap), where this repo is `modules/NMOS-IS-07.WBSps.ca`. It builds there, not alone. Another crate of the workspace uses it with:
+
+```toml
+[dependencies]
+wbs-is07 = { path = "../../NMOS-IS-07.WBSps.ca/rust" }
+```
+
+The example [rust/examples/use_it.rs](rust/examples/use_it.rs):
+
+```rust
+//! A tally in, its IS-07 state message out. No network: start() is what serves the node on :9013.
+use serde_json::json;
+
+fn main() {
+    let changes = wbs_is07::listen(); // each change from now on: (source id, IS-07 message)
+    let changed = wbs_is07::set("demo/on-air", "ON AIR", "DEMO", json!(true), "demo");
+    let again = wbs_is07::set("demo/on-air", "ON AIR", "DEMO", json!(true), "demo");
+    assert!(changed && !again); // the same value is no event
+    let (source, message) = changes.recv().unwrap();
+    println!("source {source}: {message}");
+    assert_eq!(wbs_is07::value("demo/on-air"), Some(json!(true)));
+}
+```
+
+Build and test:
+
+```sh
+git clone --recurse-submodules https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap
+cargo test -p wbs-is07
+cargo run -p wbs-is07 --example use_it
+
+# the face, in the XTM
+git clone --recurse-submodules https://github.com/WardBeckSystems/XTM.WBSps.ca && cd XTM.WBSps.ca
+npm install && npx vite
+```
+<!-- /made:build -->
+
+## Reuse it
+
+<!-- made:reuse -->
+- **As a Tap plugin**: `wbs-is07` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
+- **As a face**: the XTM mounts this repo as `NMOS-IS-07.WBSps.ca/`. The face imports the parts that it shares (the module shell, the dot screens) from the `src/` of the XTM, so it runs inside the XTM or a page with that folder. The XTM uses it so (`src/views/discovery-view.ts`):
+
+  ```ts
+  import { Is07View } from '../../NMOS-IS-07.WBSps.ca/web';
+  ```
+- **Licence**: Apache 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the notices. Ward-Beck Systems is a trademark; the licence does not cover the name.
+<!-- /made:reuse -->
+
+## Test
+
+<!-- made:test -->
+The tests and the procedure by hand: [TEST.md](TEST.md). From the XTM's folder:
+
+```sh
+node tools/module-test.mjs NMOS-IS-07.WBSps.ca
+```
+<!-- /made:test -->
 
 ## Use it in your own work
 
