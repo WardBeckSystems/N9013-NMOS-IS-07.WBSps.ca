@@ -1,6 +1,6 @@
 {
   "views": [
-    {"view": "discovery", "page": {"#dvIs07 .is07-mod": 1}, "text": ["N9013"]}
+    {"view": "discovery", "tab": "NMOS IS-07", "minModules": 1, "models": ["N9013"], "selectors": {"#dvIs07 > .is07-mod": 1}}
   ],
   "rust": {"crates": ["wbs-is07"]},
   "api": [

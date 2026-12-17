@@ -1,0 +1,11 @@
+{
+  "view": "discovery-nmos-is-07",
+  "modules": [
+    {
+      "model": "N9013",
+      "keys": 0,
+      "lit": [],
+      "dm": []
+    }
+  ]
+}

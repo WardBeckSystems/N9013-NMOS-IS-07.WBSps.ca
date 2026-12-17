@@ -23,6 +23,7 @@
  */
 
 import { shownEvery } from '../../src/modules/visible-loop';
+import { layoutFootTitles } from '../../src/modules/foot-title';
 import { mountToolkit } from '../../src/modules/nmos';
 import { tapBase } from '../../src/core/tap-base';
 
@@ -63,8 +64,26 @@ export class Is07View {
     // Draw the first module at once (the rack makes the tab from it), then the Tap's answer. Later, poll only while it
     // shows.
     this.draw();
-    shownEvery(this.el, POLL_MS, () => this.poll());
+    // The view itself is display: contents in the bucket (no box to watch): watch its first module, which stays (put()).
+    shownEvery(this.el.querySelector('.is07-mod')!, POLL_MS, () => this.poll());
     return this;
+  }
+
+  /**
+   * Writes the modules. The first one (NODE) stays the same element: only its content changes.
+   *
+   * Why: the poll runs while that element shows. A new element at each draw would not be watched.
+   */
+  private put(html: string): void {
+    const t = document.createElement('template');
+    t.innerHTML = html;
+    const keep = this.el.querySelector('.is07-mod'), first = t.content.firstElementChild;
+    if (!keep || !first) { this.el.replaceChildren(t.content); return; }
+    keep.innerHTML = first.innerHTML;
+    first.remove();
+    for (const c of [...this.el.children]) if (c !== keep) c.remove();
+    this.el.append(t.content);
+    layoutFootTitles(this.el); // a new foot is one plain line: a long one is split again (IS-07 TALLY IN)
   }
 
   /** Sends POST /api/is07, then polls. Why: RX and × pick or drop the TALLY IN source. */
@@ -124,7 +143,7 @@ export class Is07View {
     this.key = key;
     // A line of the IS-07's scribble card. Its square key is green while true ("if it glows it goes").
     const row = (lit: boolean, name: string, sub = '', extra = '', title = '') =>
-      `<div class="dv-row is07-row${lit ? ' dv-live' : ''}"${title ? ` title="${esc(title)}"` : ''}><span class="dv-strip"><span class="dv-name">${esc(name)}</span>${sub ? `<span class="dv-sub">${sub}</span>` : ''}${extra}</span><span class="dv-sq" aria-hidden="true"></span></div>`;
+      `<div class="dv-row is07-row${lit ? ' dv-live' : ''}"${title ? ` title="${esc(title)}"` : ''}><span class="dv-strip${extra ? ' is07-keyed' : ''}"><span class="dv-name">${esc(name)}</span>${sub ? `<span class="dv-sub">${sub}</span>` : ''}${extra}</span><span class="dv-sq" aria-hidden="true"></span></div>`;
     const n0 = d?.node ?? {}, mq0 = d?.mqtt ?? {};
     // The transports that an IS-07 sends on, lit while they carry ("if it glows it goes").
     const tx = `<div class="is07-tx"><span class="is07-lamp${n0.live && d?.subscribers > 0 ? ' on' : ''}" title="${esc(`WebSocket ${n0.ws ?? ''}: ${d?.subscribers ?? 0} receiver(s)`)}">WS</span><span class="is07-lamp${mq0.connected ? ' on' : ''}" title="${esc(mq0.connected ? `MQTT ${mq0.broker}: ${mq0.published} published` : 'MQTT: no broker')}">MQTT</span></div>`;
@@ -139,7 +158,7 @@ export class Is07View {
     };
     const tab = ' data-rack-break="page" data-rack-group="NMOS IS-07"';
     if (!d) {
-      this.el.innerHTML = mod('NODE', [row(false, 'NO TAP', 'the tallies need the Audio Tap')], '', tab);
+      this.put(mod('NODE', [row(false, 'NO TAP', 'the tallies need the Audio Tap')], '', tab));
       this.key = 'none';
       return;
     }
@@ -204,8 +223,8 @@ export class Is07View {
     ] : [];
     // The NMOS TOOLKIT key under the node's lines (NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
     // 2026-12-09: "a button an an IS-12 and IS-07 module"). It is mounted again with each draw.
-    this.el.innerHTML = mod('NODE', [...node, '<div class="is07-kit" data-nmos-kit></div>'], '', tab) + views + mod('PIPE', pipe, 'No change yet')
-      + mod('WILD', wild, 'No IS-07 senders heard') + mod('TALLY IN', tin, 'RX a WILD sender, or IS-05');
+    this.put(mod('NODE', [...node, '<div class="is07-kit" data-nmos-kit></div>'], '', tab) + views + mod('PIPE', pipe, 'No change yet')
+      + mod('WILD', wild, 'No IS-07 senders heard') + mod('TALLY IN', tin, 'RX a WILD sender, or IS-05'));
     const kit = this.el.querySelector<HTMLElement>('[data-nmos-kit]');
     if (kit) mountToolkit(kit);
   }
