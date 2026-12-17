@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
+use wbs_common::guard;
 
 use crate::node::{get, patch, port, post, WS_PATH};
 use crate::registrar::{browse_registries, registrar, REGISTRY_TYPES};
@@ -104,12 +105,19 @@ fn connection(mut c: TcpStream) {
         let (status, ctype, text) = match method.as_str() {
             "OPTIONS" => (200, "text/plain", String::new()),
             "GET" | "HEAD" => get(&url).unwrap_or_else(|| err(404, "not found")),
+            // Reads are open to every page, as the specification requires; writes are not (wbs_common::guard, "The node
+            // ports", gives the reasons).
+            "PATCH" | "POST" if !guard::node_may_write(hdr("origin").as_deref(), hdr("host").as_deref(), guard::policy()) => {
+                let peer = c.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
+                guard::log_refusal(&format!("origin {}", hdr("origin").unwrap_or_default()), &method, &format!("{url} on the IS-07 port"), &peer);
+                err(403, "this web page may not write (WBS_ALLOW_ORIGINS)")
+            }
             "PATCH" => patch(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "not found")),
             "POST" => post(&url, &body).unwrap_or_else(|| err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed")),
             "PUT" | "DELETE" => err(if get(&url).is_some() { 405 } else { 404 }, "method not allowed"),
             _ => err(400, "bad request"),
         };
-        let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
+        let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
         let out = format!(
             "HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type\r\n{}\r\n",
             text.len(),
@@ -129,6 +137,42 @@ mod tests {
     use super::*;
     use crate::ids_of;
     use serde_json::Value;
+
+    /// A foreign page reads the node with `*` (the specification), and its PATCH and POST change nothing; a program and
+    /// a Ward-Beck page write.
+    #[test]
+    fn a_foreign_page_reads_and_does_not_write() {
+        crate::set("test/cors/ON", "CORS ON", "TEST", json!(false), "xtm");
+        let snd = ids_of("test/cors/ON").2;
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                std::thread::spawn(move || connection(c));
+            }
+        });
+        let ask = |method: &str, path: &str, origin: Option<&str>, body: &str| -> String {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let o = origin.map(|o| format!("Origin: {o}\r\n")).unwrap_or_default();
+            write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{o}Connection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut t = String::new();
+            s.read_to_string(&mut t).unwrap();
+            t
+        };
+        let staged = format!("/x-nmos/connection/v1.1/single/senders/{snd}/staged");
+        let off = r#"{"master_enable": false, "activation": {"mode": "activate_immediate"}}"#;
+        let evil = Some("https://evil.example");
+        for a in [ask("GET", &staged, evil, ""), ask("OPTIONS", &staged, evil, "")] {
+            assert!(a.starts_with("HTTP/1.1 200") && a.contains("Access-Control-Allow-Origin: *"), "{a}");
+        }
+        for a in [ask("PATCH", &staged, evil, off), ask("PATCH", &staged, Some("null"), off), ask("POST", "/x-nmos/connection/v1.1/bulk/senders", evil, "[]")] {
+            assert!(a.starts_with("HTTP/1.1 403") && a.contains("Access-Control-Allow-Origin: *"), "{a}");
+        }
+        for o in [None, Some("https://xtm.wbsps.ca")] {
+            let a = ask("PATCH", &staged, o, off);
+            assert!(a.starts_with("HTTP/1.1 200"), "{o:?}: {a}");
+        }
+    }
 
     /// Over a real socket: the Events API by HTTP, then a WebSocket subscription that gets the state and a change.
     #[test]
