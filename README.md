@@ -69,21 +69,21 @@ Open the XTM at [#discovery-4](https://xtm.wbsps.ca/#discovery-4). The [Ward-Bec
 
 **N9013 NMOS IS-07 Node**
 
-1. WATCH REG or P2P turn green.
-2. TURN a channel on in the console.
+1. WATCH NODE turn green.
+2. PUSH CH ON at an M470F until lit.
 3. WATCH ON count the tallies that are on.
 4. WATCH WS turn green when a receiver connects.
 
 **N9013 NMOS IS-07 Tallies**
 
-1. TURN a channel on in the console.
+1. PUSH CH ON at an M470F until lit.
 2. WATCH its line come in under its title.
-3. TURN the channel off.
+3. PUSH CH ON again to turn it off.
 4. WATCH its line go away.
 
 **N9013 NMOS IS-07 Pipe**
 
-1. TURN a channel on in the console.
+1. PUSH CH ON at an M470F until lit.
 2. WATCH its line come in at the top.
 3. WATCH the time on the line.
 

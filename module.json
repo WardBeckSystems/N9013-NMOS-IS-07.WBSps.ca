@@ -12,8 +12,8 @@
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
-        "WATCH REG or P2P turn green.",
-        "TURN a channel on in the console.",
+        "WATCH NODE turn green.",
+        "PUSH CH ON at an M470F until lit.",
         "WATCH ON count the tallies that are on.",
         "WATCH WS turn green when a receiver connects."
       ]
@@ -29,9 +29,9 @@
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
-        "TURN a channel on in the console.",
+        "PUSH CH ON at an M470F until lit.",
         "WATCH its line come in under its title.",
-        "TURN the channel off.",
+        "PUSH CH ON again to turn it off.",
         "WATCH its line go away."
       ]
     },
@@ -47,7 +47,7 @@
       "engine": { "plugin": "is07", "device": "node" },
       "io": { "in": "data", "out": "data" },
       "guide": [
-        "TURN a channel on in the console.",
+        "PUSH CH ON at an M470F until lit.",
         "WATCH its line come in at the top.",
         "WATCH the time on the line."
       ]
