@@ -4,8 +4,8 @@
  *
  * Why: the user asked for it (user, 2026-12-09: "this should be it's own repo and a tab under discovery by itself").
  * The modules are the IS-07 modules (user, 2026-12-09: "these modules are called IS-07", "their own Module with all
- * the nmos IS-07 stuff needed", "not M498"). Each module shows IS-07 at the top right and the view's name in green
- * over its events. Each event is a line (its source, sender and type are in its title). The transports are at the
+ * the nmos IS-07 stuff needed", "not M498"). Each module shows its model number N9013 (the port of the node) at the
+ * top right, and IS-07 with its name at the foot (IS-07 NODE). The module's name is in green over its events. Each event is a line (its source, sender and type are in its title). The transports are at the
  * foot: WS is lit while a receiver subscribes, MQTT is lit while the broker takes the states.
  *
  * The modules:
@@ -132,7 +132,7 @@ export class Is07View {
       const chunks: string[][] = cards ?? [];
       if (!cards) for (let i = 0; i < Math.max(1, rows.length); i += 16) chunks.push(rows.slice(i, i + 16));
       return chunks.map((c, i) => `<div class="dv-m498 is07-m is07-mod"${i ? '' : first}>
-        <div class="dv-m498-top"><span>WBS</span><i class="dv-screw"></i><span>IS-07</span></div><div class="wbs-mod-does">${esc(label)}${chunks.length > 1 ? ` ${i + 1}` : ''}</div>
+        <div class="dv-m498-top"><span>WBS</span><i class="dv-screw"></i><span>N9013</span></div><div class="wbs-mod-does">IS-07 ${esc(label)}${chunks.length > 1 ? ` ${i + 1}` : ''}</div>
         <div class="dv-m498-body">${c.length ? c.join('') : `<div class="dv-empty">${esc(empty)}</div>`}</div>${cards ? tx : ''}
         <i class="dv-screw dv-screw-bottom"></i>
       </div>`).join('');

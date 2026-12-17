@@ -1,4 +1,7 @@
 {
+  "views": [
+    {"view": "discovery", "page": {"#dvIs07 .is07-mod": 1}, "text": ["N9013"]}
+  ],
   "rust": {"crates": ["wbs-is07"]},
   "api": [
     {"path": "/api/is07", "keys": ["node", "mqtt", "rev", "count", "subscribers", "tallies", "events", "wild", "rx"]}

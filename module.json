@@ -1,0 +1,92 @@
+{
+  "modules": [
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Node",
+      "foot": "IS-07 NODE",
+      "does": "EVERY TALLY AS AN NMOS EVENT",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "node" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "WATCH REG or P2P turn green.",
+        "TURN a channel on in the console.",
+        "WATCH ON count the tallies that are on.",
+        "WATCH WS turn green when a receiver connects."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Tallies",
+      "does": "THE TALLIES OF ONE VIEW THAT ARE ON",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "node" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "TURN a channel on in the console.",
+        "WATCH its line come in under its title.",
+        "TURN the channel off.",
+        "WATCH its line go away."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Pipe",
+      "foot": "IS-07 PIPE",
+      "does": "THE LAST CHANGES OF THE TALLIES",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "node" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "TURN a channel on in the console.",
+        "WATCH its line come in at the top.",
+        "WATCH the time and value on the line."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Wild",
+      "foot": "IS-07 WILD",
+      "does": "THE TALLIES OF OTHER NODES",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "node" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "WATCH the list fill with outside tallies.",
+        "PUSH RX on a line.",
+        "WATCH RX light. The receiver follows it."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Tally In",
+      "foot": "IS-07 TALLY IN",
+      "does": "ONE TALLY FROM ANOTHER NODE",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "tally-in" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "PUSH RX on a sender in WILD.",
+        "WATCH CONNECTED turn green.",
+        "WATCH the top line. Green means on.",
+        "PUSH × to let the sender go.",
+        "WATCH the lines go away."
+      ]
+    }
+  ]
+}

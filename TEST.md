@@ -13,11 +13,12 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 | Check | What it checks |
 |---|---|
 | `cargo test -p wbs-is07` | A change is one event and a repeat is none. Objects are not tallies. The state message is IS-07 (TAI time, 36-character ids). Numbers go in hundredths. The devices list (node, TALLY IN, MQTT). A tally is a data source, flow and WebSocket sender. HTTP and the WebSocket on a real socket (subscription, state, change, health). With 15,000 tallies held, a `since=0` answer is one page of 500, under 256 kB, and the cursor brings each tally one time. master_enable off and on. IS-05: an immediate activation resolves "auto"; bad PATCHes give 400; a scheduled activation gives 202, then 423. A TALLY IN pick is an IS-05 activation. SIG at −50 dBFS. The parameters' types (range, unit, enum values). The MQTT packets. The WebSocket commands. |
+| The face | The DISCOVERY view has the module N9013 |
 | `GET /api/is07` (only when the Tap answers) | The keys `node`, `mqtt`, `rev`, `count`, `subscribers`, `tallies`, `events`, `wild`, `rx` |
 
 ## Test by hand
 
-1. Open MOIP → DISCOVERY → IS-07. Make sure that NODE shows REG (with a registry) or P2P, and the number of tallies.
+1. Open NMOS → NMOS IS-07. Make sure that each module shows N9013 at the top right and IS-07 at its foot. Make sure that NODE shows REG (with a registry) or P2P, and the number of tallies.
 2. Play audio into an MXL flow. Make sure that a SIG module shows `SIG · <flow>` lit, and that PIPE shows the change.
 3. Run the NMOS toolkit (TOOLKIT key). Open TESTING and run IS-07-01 against `http://<host>:9013`. Make sure that no
    test fails.

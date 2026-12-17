@@ -1,7 +1,8 @@
-# NMOS-IS-07.WBSps.ca
+# NMOS IS-07 (N9013)
 
-NMOS IS-07: every channel-on lamp, lit lamp and selection key of the Ward-Beck console as an
-[AMWA IS-07](https://specs.amwa.tv/is-07/) tally event. The mic is on: `true`. There is signal: `true`.
+**N9013** is the NMOS IS-07 module of the Ward-Beck console. Its number is the port of its node. In the XTM:
+NMOS → NMOS IS-07. It sends every channel-on lamp, lit lamp and selection key of the Ward-Beck console as an
+[AMWA IS-07](https://specs.amwa.tv/is-07/) tally event, and it hears the tallies of other nodes. The mic is on: `true`. There is signal: `true`.
 
 | What lights | Its tally |
 |---|---|
@@ -25,7 +26,35 @@ Registered with an NMOS registry when one is heard (`_nmos-register._tcp`), else
 (`_nmos-node._tcp`). WILD lists the IS-07 senders out there with their state; RX takes one into TALLY IN.
 AMWA nmos-testing (in a network namespace of its own, so that no other node on the LAN answers its registry): IS-04-01
 47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing. Under `WBS_DRY_RUN`, or when the install profile announces
-nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).## Files
+nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).
+
+## Controls
+
+Each module has N9013 at the top right. The name at its foot tells them apart.
+
+| Module | Part | What it does |
+|---|---|---|
+| IS-07 NODE | REG / P2P | Green while the node is on NMOS: registered, or peer to peer |
+| | WS, MQTT | Green while a receiver subscribes, and while the broker takes the states |
+| | ON | The number of tallies that are on |
+| | TOOLKIT key | Installs, starts and stops the NMOS toolkit (it says INSTALL, LAUNCH, TOOLKIT or DOCKER) |
+| IS-07 and the name of a view | One line for each tally that is on | The green title is the module. The line is the key or lamp |
+| IS-07 PIPE | The last 8 changes | The newest first, with its time and value |
+| IS-07 WILD | RX | Takes the sender of that line into TALLY IN. Push it again to let go |
+| IS-07 TALLY IN | × | Lets the sender go |
+
+Without the Tap, IS-07 NODE shows **NO TAP**.
+
+## Use it in your own work
+
+- **As a tally source:** point any IS-07 receiver at the WebSocket or the MQTT topics above. No change to the console.
+- **As a place for your own tallies:** `POST /api/is07` with
+  `{"lamps": {"demo/on-air": {"label": "ON AIR", "group": "DEMO", "value": true}}}`. It is an NMOS sender at once.
+- **As a crate:** `wbs-is07` builds in the workspace of the Ward-Beck Audio Tap.
+  [rust/examples/use_it.rs](rust/examples/use_it.rs) sets a tally and reads its IS-07 message:
+  `cargo run -p wbs-is07 --example use_it`.
+
+## Files
 
 | File | Job |
 |---|---|
@@ -41,9 +70,11 @@ nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in 
 | `rust/src/sig.rs` | The SIG tallies (signal on each MXL flow) |
 | `rust/src/params.rs` | The Tap's parameter registry as typed tallies |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the start |
+| `rust/examples/use_it.rs` | The example: a tally in, its IS-07 message out |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the NMOS IS-07 tab of DISCOVERY (`Is07View`) |
 | `web/is07.css` | The face's styles |
+| `module.json` | The cards: model, name, engine and guide of each face |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
 
 The store of tallies and one tally's IS-07 messages (state, payload, type, ids, TAI times) are the library
