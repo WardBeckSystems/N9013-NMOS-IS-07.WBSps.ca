@@ -177,14 +177,24 @@ mod tests {
         big.extend(std::iter::repeat_n(b'a', 1 << 20));
         let mut second = b"GET /x-nmos/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec();
         second.extend_from_slice(&big);
-        for req in [big, second] {
+        for (n, req) in [(0, big), (1, second)] {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
             s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let _ = s.write_all(&req);
             let mut out = Vec::new();
             let _ = s.read_to_end(&mut out);
             let a = String::from_utf8_lossy(&out);
-            assert!(a.is_empty() || a.starts_with("HTTP/1.1 431") || a.contains("HTTP/1.1 431"), "{a}");
+            // The kept-alive case first gets the 200 of its first request. The 431 may be lost to the reset of a close
+            // with bytes unread: then the answer ends there.
+            let rest = if n == 1 {
+                let (h, b) = a.split_once("\r\n\r\n").unwrap_or_else(|| panic!("{a}"));
+                assert!(h.starts_with("HTTP/1.1 200"), "{a}");
+                let len: usize = h.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().trim().parse().unwrap();
+                &b[len..]
+            } else {
+                a.as_ref()
+            };
+            assert!(rest.is_empty() || rest.starts_with("HTTP/1.1 431"), "{a}");
             assert!(out.len() < 1 << 16, "the answer is small: {}", out.len());
         }
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
