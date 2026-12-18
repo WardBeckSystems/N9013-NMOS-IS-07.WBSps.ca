@@ -187,12 +187,12 @@ mod tests {
             let _ = s.read_to_end(&mut out);
             let a = String::from_utf8_lossy(&out);
             // The kept-alive case first gets the 200 of its first request. The 431 may be lost to the reset of a close
-            // with bytes unread: then the answer ends there.
+            // with bytes unread: then the answer ends there, and the reset may cut even the 200's body short.
             let rest = if n == 1 {
                 let (h, b) = a.split_once("\r\n\r\n").unwrap_or_else(|| panic!("{a}"));
                 assert!(h.starts_with("HTTP/1.1 200"), "{a}");
                 let len: usize = h.lines().find_map(|l| l.strip_prefix("Content-Length: ")).unwrap().trim().parse().unwrap();
-                &b[len..]
+                b.get(len..).unwrap_or("")
             } else {
                 a.as_ref()
             };
