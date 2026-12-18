@@ -13,6 +13,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
 use wbs_common::guard;
+use wbs_common::request::{self, HeadError};
 
 use crate::node::{get, patch, port, post, WS_PATH};
 use crate::registrar::{browse_registries, registrar, REGISTRY_TYPES};
@@ -73,29 +74,16 @@ fn connection(mut c: TcpStream) {
     }
     let mut r = std::io::BufReader::new(match c.try_clone() { Ok(x) => x, Err(_) => return });
     loop {
-        // Read the head.
-        let mut head = String::new();
-        loop {
-            let mut line = String::new();
-            match std::io::BufRead::read_line(&mut r, &mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-            head.push_str(&line);
-            if head.len() > 32768 {
-                return;
-            }
-        }
-        let mut lines = head.lines();
-        let first = lines.next().unwrap_or("");
-        let mut w = first.split_whitespace();
-        let (method, url) = (w.next().unwrap_or("").to_string(), w.next().unwrap_or("/").to_string());
-        let hdr = |name: &str| lines.clone().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()));
-        let len: usize = hdr("content-length").and_then(|v| v.parse().ok()).unwrap_or(0).min(1 << 20);
-        let close = hdr("connection").map(|v| v.eq_ignore_ascii_case("close")).unwrap_or(first.ends_with("HTTP/1.0"));
+        // Read the head: at most 64 KiB, with wbs_common's reader (Tap #76).
+        let head = match request::read_head(&mut r) {
+            Ok(h) => h,
+            Err(HeadError::TooLarge) => return request::refuse_too_large(&mut c),
+            Err(HeadError::Closed) => return,
+        };
+        let (method, url) = (head.method.clone(), head.target.clone());
+        let hdr = |name: &str| head.header(name).map(String::from);
+        let len: usize = head.content_length().min(1 << 20);
+        let close = !head.keep_alive();
         let mut body = vec![0u8; len];
         if len > 0 && r.read_exact(&mut body).is_err() {
             return;
@@ -172,6 +160,38 @@ mod tests {
             let a = ask("PATCH", &staged, o, off);
             assert!(a.starts_with("HTTP/1.1 200"), "{o:?}: {a}");
         }
+    }
+
+    /// A 1 MiB header line gets 431 or a close, on the first request and on a kept-alive one; the node still answers
+    /// (Tap #76).
+    #[test]
+    fn a_huge_head_is_refused() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming().flatten() {
+                std::thread::spawn(move || connection(c));
+            }
+        });
+        let mut big = b"GET /x-nmos/ HTTP/1.1\r\nX-Big: ".to_vec();
+        big.extend(std::iter::repeat_n(b'a', 1 << 20));
+        let mut second = b"GET /x-nmos/ HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec();
+        second.extend_from_slice(&big);
+        for req in [big, second] {
+            let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let _ = s.write_all(&req);
+            let mut out = Vec::new();
+            let _ = s.read_to_end(&mut out);
+            let a = String::from_utf8_lossy(&out);
+            assert!(a.is_empty() || a.starts_with("HTTP/1.1 431") || a.contains("HTTP/1.1 431"), "{a}");
+            assert!(out.len() < 1 << 16, "the answer is small: {}", out.len());
+        }
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(s, "GET /x-nmos/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").unwrap();
+        let mut t = String::new();
+        s.read_to_string(&mut t).unwrap();
+        assert!(t.starts_with("HTTP/1.1 200"), "{t}");
     }
 
     /// Over a real socket: the Events API by HTTP, then a WebSocket subscription that gets the state and a change.
