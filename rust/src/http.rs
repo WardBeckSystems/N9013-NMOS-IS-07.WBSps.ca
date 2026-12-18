@@ -25,14 +25,16 @@ pub fn serve() -> Option<u16> {
     static S: OnceLock<Option<u16>> = OnceLock::new();
     *S.get_or_init(|| {
         let p = port();
-        match TcpListener::bind(("0.0.0.0", p)) {
+        // every interface only where the profile's firewall opens :9013 (linux/tap-ports.tsv, Tap #83)
+        let ip = wbs_common::profile::bind_ip("nmos-is07", Some("WBS_IS07_LIVE"));
+        match TcpListener::bind((ip, p)) {
             Ok(l) => {
                 std::thread::Builder::new().name("is07-node".into()).spawn(move || {
                     for c in l.incoming().flatten() {
                         std::thread::Builder::new().name("is07-conn".into()).spawn(move || connection(c)).ok();
                     }
                 }).ok();
-                wbs_log::info("IS-07", &format!("NMOS node on :{p} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WS_PATH})"));
+                wbs_log::info("IS-07", &format!("NMOS node on {ip}:{p} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WS_PATH})"));
                 std::thread::Builder::new().name("is07-registrar".into()).spawn(registrar).ok();
                 for ty in REGISTRY_TYPES {
                     std::thread::Builder::new().name("is07-registries".into()).spawn(move || browse_registries(ty)).ok();
