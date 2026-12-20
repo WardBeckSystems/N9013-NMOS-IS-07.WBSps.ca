@@ -1,7 +1,7 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of IS-07: /api/is07. GET gives what the face draws (?since=rev: only the tallies changed after rev, at
 //! most 500 in one answer).
-//! POST takes the lamps and keys from the face ({lamps}) or a TALLY IN pick ({rx}).
+//! POST takes the lamps and keys from the face (`{lamps}`) or a TALLY IN pick (`{rx}`).
 //!
 //! Why it is a separate file: the Tap host knows a module only through its Plugin. lib.rs re-exports plug(), and the
 //! host calls it.
@@ -19,7 +19,7 @@ impl Plugin for Is07 {
     fn name(&self) -> &'static str {
         "is07"
     }
-    /// Gives the node, TALLY IN and the MQTT client. Why: GET /api/plugins lists them.
+    /// Gives the node, TALLY IN and the MQTT (Message Queuing Telemetry Transport) client. Why: GET /api/plugins lists them.
     fn devices(&self) -> Vec<wbs_plugin::Device> {
         crate::devices()
     }
@@ -32,7 +32,7 @@ impl Plugin for Is07 {
     fn quiet_post(&self, path: &str, body: &str) -> bool {
         path == "/api/is07" && !body.contains("\"rx\"")
     }
-    /// Answers GET /api/is07[?since=rev][&limit=n] (at most 500 tallies in one answer). Why: the face polls it.
+    /// Answers GET /api/is07[?since=rev][&limit=count] (at most 500 tallies in one answer). Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
             let since = qs_int(query, "since", 0)?.max(0) as u64;
@@ -40,17 +40,18 @@ impl Plugin for Is07 {
             Ok(json_reply(&crate::status(since, limit)))
         })
     }
-    /// Answers POST /api/is07 ({lamps} and {rx}). Why: the face reports its lamps and picks the TALLY IN source.
+    /// Answers POST /api/is07 (`{lamps}` and `{rx}`). Why: the face reports its lamps and picks the TALLY IN source.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
-            let d = loads_obj(body)?;
+            let request = loads_obj(body)?;
             let mut out = json!({});
-            if let Some(l) = d.get("lamps").and_then(|l| l.as_object()) {
-                out["changed"] = json!(crate::lamps(l));
+            if let Some(lamps) = request.get("lamps").and_then(|lamps| lamps.as_object()) {
+                out["changed"] = json!(crate::lamps(lamps));
             }
-            if let Some(r) = d.get("rx") {
-                out["rx"] = crate::rx::pick(r).unwrap_or_else(|e| json!({"error": e}));
+            if let Some(pick) = request.get("rx") {
+                out["rx"] = crate::receiver::pick(pick).unwrap_or_else(|error| json!({"error": error}));
             }
+
             out["rev"] = json!(crate::state().lock().unwrap().rev);
             // The time when this Tap started. A page that sees it change sends all its lamps again.
             out["boot"] = json!(crate::boot());

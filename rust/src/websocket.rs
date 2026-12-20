@@ -1,8 +1,9 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-07 WebSocket (urn:x-nmos:transport:websocket), the sending side.
+//! The IS-07 WebSocket (urn:x-nmos:transport:websocket), the sending side. IS-07 is the NMOS (Networked Media Open
+//! Specifications) Event and Tally specification.
 //!
 //! A receiver connects to the senders' connection_uri and sends {"command": "subscription", "sources": [ids]}. It gets
-//! the state of each source at once, then each change. The receiver sends {"command": "health", "timestamp": t} each
+//! the state of each source at once, then each change. The receiver sends `{"command": "health", "timestamp": time}` each
 //! 5 s, and gets a health message back. When no health comes for 12 s, the connection closes. A source that IS-05
 //! switched off (master_enable false) sends nothing.
 //!
@@ -25,16 +26,16 @@ pub static CONNECTED: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 ///
 /// Why: serve() calls it for each text message. A test calls it without a socket.
 pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
-    let Ok(d) = serde_json::from_str::<Value>(text) else { return vec![] };
-    match d["command"].as_str() {
+    let Ok(request) = serde_json::from_str::<Value>(text) else { return vec![] };
+    match request["command"].as_str() {
         Some("subscription") => {
-            *subs = d["sources"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default();
+            *subs = request["sources"].as_array().map(|sources| sources.iter().filter_map(|source| source.as_str().map(String::from)).collect()).unwrap_or_default();
             // Send the state of each source at once, so that the receiver is in step from the start.
-            subs.iter().filter_map(|s| crate::find_source(s)).filter(|t| crate::node::sender_on(&t.ids().0, false)).map(|t| t.state().to_string()).collect()
+            subs.iter().filter_map(|source| crate::find_source(source)).filter(|tally| crate::node::sender_on(&tally.ids().0, false)).map(|tally| tally.state().to_string()).collect()
         }
         Some("health") => {
-            let ts = d["timestamp"].clone();
-            vec![json!({"message_type": "health", "timing": {"origin_timestamp": ts, "creation_timestamp": crate::tai(wbs_common::now_f64())}}).to_string()]
+            let timestamp = request["timestamp"].clone();
+            vec![json!({"message_type": "health", "timing": {"origin_timestamp": timestamp, "creation_timestamp": crate::tai(wbs_common::now_f64())}}).to_string()]
         }
         _ => vec![],
     }
@@ -43,48 +44,48 @@ pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
 /// Serves one WebSocket connection until it closes or goes silent.
 ///
 /// Why: node.rs starts one thread with it for each receiver that connects.
-pub fn serve(c: TcpStream) {
-    let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
-    let peer = c.peer_addr().map(|a| a.to_string()).unwrap_or_default();
-    let mut ws = match tungstenite::accept(c) {
-        Ok(ws) => ws,
-        Err(e) => {
-            wbs_log::warn("IS-07", &format!("WebSocket handshake from {peer}: {e}"));
+pub fn serve(stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let peer = stream.peer_addr().map(|address| address.to_string()).unwrap_or_default();
+    let mut socket = match tungstenite::accept(stream) {
+        Ok(socket) => socket,
+        Err(error) => {
+            wbs_log::warn("IS-07", &format!("WebSocket handshake from {peer}: {error}"));
             return;
         }
     };
-    let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(100)));
+    let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(100)));
     wbs_log::info("IS-07", &format!("WebSocket receiver {peer} connected"));
     let changes = crate::listen();
     CONNECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut subs: HashSet<String> = HashSet::new();
     let mut health = Instant::now();
-    'conn: loop {
-        match ws.read() {
-            Ok(Message::Text(t)) => {
-                if t.contains("\"health\"") {
+    'connection: loop {
+        match socket.read() {
+            Ok(Message::Text(text)) => {
+                if text.contains("\"health\"") {
                     health = Instant::now();
                 }
-                for out in command(t.as_str(), &mut subs) {
-                    if ws.send(Message::text(out)).is_err() {
-                        break 'conn;
+                for out in command(text.as_str(), &mut subs) {
+                    if socket.send(Message::text(out)).is_err() {
+                        break 'connection;
                     }
                 }
             }
             Ok(Message::Close(_)) => break,
             Ok(_) => {}
-            Err(Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(Error::Io(error)) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(_) => break,
         }
-        while let Ok((src, msg)) = changes.try_recv() {
-            if subs.contains(&src) && crate::node::sender_on(&src, false) && ws.send(Message::text(msg.as_str())).is_err() {
-                break 'conn;
+        while let Ok((source_id, message)) = changes.try_recv() {
+            if subs.contains(&source_id) && crate::node::sender_on(&source_id, false) && socket.send(Message::text(message.as_str())).is_err() {
+                break 'connection;
             }
         }
         if health.elapsed() > HEALTH_GONE || wbs_common::is_shutting_down() {
             // A shutdown message went through `changes` first (lib.rs shutdown).
-            let _ = ws.close(None);
-            let _ = ws.flush();
+            let _ = socket.close(None);
+            let _ = socket.flush();
             break;
         }
     }
@@ -99,16 +100,17 @@ mod tests {
     #[test]
     fn subscription_sends_the_state_and_health_is_answered() {
         crate::set("test/ws/SIG", "SIG", "TEST", json!(true), "tap");
-        let src = crate::ids_of("test/ws/SIG").0;
+        let source_id = crate::ids_of("test/ws/SIG").0;
         let mut subs = HashSet::new();
-        let out = command(&json!({"command": "subscription", "sources": [src]}).to_string(), &mut subs);
-        assert!(subs.contains(&src));
-        let m: Value = serde_json::from_str(&out[0]).unwrap();
-        assert_eq!(m["message_type"], "state");
-        assert_eq!(m["payload"]["value"], true);
-        let h = command(r#"{"command": "health", "timestamp": "1:2"}"#, &mut subs);
-        let h: Value = serde_json::from_str(&h[0]).unwrap();
-        assert_eq!(h["message_type"], "health");
-        assert_eq!(h["timing"]["origin_timestamp"], "1:2");
+        let out = command(&json!({"command": "subscription", "sources": [source_id]}).to_string(), &mut subs);
+        assert!(subs.contains(&source_id));
+        let message: Value = serde_json::from_str(&out[0]).unwrap();
+        assert_eq!(message["message_type"], "state");
+        assert_eq!(message["payload"]["value"], true);
+        let health = command(r#"{"command": "health", "timestamp": "1:2"}"#, &mut subs);
+        let health: Value = serde_json::from_str(&health[0]).unwrap();
+        assert_eq!(health["message_type"], "health");
+        assert_eq!(health["timing"]["origin_timestamp"], "1:2");
+
     }
 }

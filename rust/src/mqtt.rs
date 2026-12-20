@@ -1,5 +1,6 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
-//! The IS-07 MQTT transport (urn:x-nmos:transport:mqtt): a small MQTT 3.1.1 client (QoS 0).
+//! The IS-07 MQTT (Message Queuing Telemetry Transport) transport (urn:x-nmos:transport:mqtt): a small MQTT 3.1.1
+//! client (QoS (Quality of Service) 0).
 //!
 //! The client connects to the broker that WBS_IS07_MQTT=host[:port] names, or to the one heard on Bonjour
 //! (_nmos-mqtt._tcp). It publishes each state RETAINED on x-nmos/events/1.0/{source_id}/{event_type}, so that a
@@ -41,24 +42,24 @@ pub fn since() -> f64 {
 
 /// Gives the broker: WBS_IS07_MQTT, else the one heard on Bonjour. Why: run() connects to it; node.rs shows it.
 pub fn broker() -> Option<(String, u16)> {
-    if let Ok(v) = std::env::var("WBS_IS07_MQTT") {
-        let v = v.trim().trim_start_matches("mqtt://");
-        if !v.is_empty() {
-            let (h, p) = v.rsplit_once(':').map(|(h, p)| (h.to_string(), p.parse().unwrap_or(1883))).unwrap_or((v.to_string(), 1883));
-            return Some((h, p));
+    if let Ok(setting) = std::env::var("WBS_IS07_MQTT") {
+        let setting = setting.trim().trim_start_matches("mqtt://");
+        if !setting.is_empty() {
+            let (host, port) = setting.rsplit_once(':').map(|(host, port)| (host.to_string(), port.parse().unwrap_or(1883))).unwrap_or((setting.to_string(), 1883));
+            return Some((host, port));
         }
     }
     HEARD.lock().unwrap().clone()
 }
 
 /// Gives the topic of a tally: x-nmos/events/1.0/{source_id}/{event_type}. Why: IS-07 over MQTT uses this topic.
-pub fn topic(t: &Tally) -> String {
-    format!("x-nmos/events/1.0/{}/{}", t.ids().0, t.event_type())
+pub fn topic(tally: &Tally) -> String {
+    format!("x-nmos/events/1.0/{}/{}", tally.ids().0, tally.event_type())
 }
 
 /// Gives the topic of a source by its id (boolean when the source is not known). Why: IS-05 shows each sender's topic.
-pub fn topic_of(src: &str) -> String {
-    crate::find_source(src).map(|t| topic(&t)).unwrap_or_else(|| format!("x-nmos/events/1.0/{src}/boolean"))
+pub fn topic_of(source_id: &str) -> String {
+    crate::find_source(source_id).map(|tally| topic(&tally)).unwrap_or_else(|| format!("x-nmos/events/1.0/{source_id}/boolean"))
 }
 
 /// Gives the node's connection_status topic. Why: the client publishes its state and its Last Will on it.
@@ -68,14 +69,15 @@ pub fn status_topic() -> String {
 
 /// Gives the client's state: broker, connected, published, error. Why: GET /api/is07 shows it.
 pub fn status() -> Value {
-    json!({"broker": broker().map(|(h, p)| format!("{h}:{p}")), "connected": connected(), "published": PUBLISHED.load(Ordering::Relaxed),
+    json!({"broker": broker().map(|(host, port)| format!("{host}:{port}")), "connected": connected(), "published": PUBLISHED.load(Ordering::Relaxed),
            "error": ERROR.lock().unwrap().clone()})
 }
 
-/// Writes an MQTT UTF-8 string (2-byte length, then the bytes). Why: each packet uses it.
-fn utf8(out: &mut Vec<u8>, s: &str) {
-    out.extend_from_slice(&(s.len() as u16).to_be_bytes());
-    out.extend_from_slice(s.as_bytes());
+/// Writes an MQTT UTF-8 (Unicode Transformation Format, 8-bit) string (2-byte length, then the bytes). Why: each packet
+/// uses it.
+fn utf8(out: &mut Vec<u8>, text: &str) {
+    out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    out.extend_from_slice(text.as_bytes());
 }
 
 /// Gives a control packet: its type byte, the remaining length (variable length), and the rest.
@@ -83,15 +85,15 @@ fn utf8(out: &mut Vec<u8>, s: &str) {
 /// Why: CONNECT and PUBLISH use it.
 fn packet(first: u8, rest: &[u8]) -> Vec<u8> {
     let mut out = vec![first];
-    let mut n = rest.len();
+    let mut remaining = rest.len();
     loop {
-        let mut b = (n % 128) as u8;
-        n /= 128;
-        if n > 0 {
-            b |= 0x80;
+        let mut length_byte = (remaining % 128) as u8;
+        remaining /= 128;
+        if remaining > 0 {
+            length_byte |= 0x80;
         }
-        out.push(b);
-        if n == 0 {
+        out.push(length_byte);
+        if remaining == 0 {
             break;
         }
     }
@@ -101,44 +103,44 @@ fn packet(first: u8, rest: &[u8]) -> Vec<u8> {
 
 /// Gives the CONNECT packet (3.1.1, clean session, a retained Last Will, QoS 0). Why: session() sends it first.
 pub fn connect_packet(client: &str, will_topic: &str, will: &str, keepalive: u16) -> Vec<u8> {
-    let mut v = Vec::new();
-    utf8(&mut v, "MQTT");
-    v.push(4); // 3.1.1.
-    v.push(0x02 | 0x04 | 0x20); // Clean session, will, will retain (QoS 0).
-    v.extend_from_slice(&keepalive.to_be_bytes());
-    utf8(&mut v, client);
-    utf8(&mut v, will_topic);
-    utf8(&mut v, will);
-    packet(0x10, &v)
+    let mut body = Vec::new();
+    utf8(&mut body, "MQTT");
+    body.push(4); // 3.1.1.
+    body.push(0x02 | 0x04 | 0x20); // Clean session, will, will retain (QoS 0).
+    body.extend_from_slice(&keepalive.to_be_bytes());
+    utf8(&mut body, client);
+    utf8(&mut body, will_topic);
+    utf8(&mut body, will);
+    packet(0x10, &body)
 }
 
 /// Gives a PUBLISH packet (QoS 0). Why: session() publishes each state with it.
 pub fn publish_packet(topic: &str, payload: &str, retain: bool) -> Vec<u8> {
-    let mut v = Vec::new();
-    utf8(&mut v, topic);
-    v.extend_from_slice(payload.as_bytes());
-    packet(0x30 | if retain { 1 } else { 0 }, &v)
+    let mut body = Vec::new();
+    utf8(&mut body, topic);
+    body.extend_from_slice(payload.as_bytes());
+    packet(0x30 | if retain { 1 } else { 0 }, &body)
 }
 
 /// Gives the connection_status message. Why: the client publishes {active: true}; the Last Will is {active: false}.
-fn status_msg(active: bool) -> String {
+fn status_message(active: bool) -> String {
     json!({"message_type": "connection_status", "active": active}).to_string()
 }
 
-/// Browses _nmos-mqtt._tcp, and keeps the last broker heard. Why: an NMOS broker announces itself on Bonjour.
+/// Browses _nmos-mqtt._tcp, and keeps the last broker heard. Why: an NMOS (Networked Media Open Specifications) broker announces itself on Bonjour.
 fn browse() {
     // Local only (Tap #9): no Bonjour browse.
     if !wbs_common::profile::receive() {
         return;
     }
-    let Some(d) = crate::node::mdns() else { return };
-    let Ok(rx) = d.browse("_nmos-mqtt._tcp.local.") else { return };
-    while let Ok(ev) = rx.recv() {
-        if let mdns_sd::ServiceEvent::ServiceResolved(info) = ev {
-            if let Some(ip) = info.get_addresses_v4().into_iter().find(|a| !a.is_loopback()) {
-                let b = (ip.to_string(), info.get_port());
-                wbs_log::info("IS-07", &format!("MQTT broker heard: {}:{}", b.0, b.1));
-                *HEARD.lock().unwrap() = Some(b);
+    let Some(daemon) = crate::node::mdns() else { return };
+    let Ok(events) = daemon.browse("_nmos-mqtt._tcp.local.") else { return };
+    while let Ok(event) = events.recv() {
+        if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
+            if let Some(ip) = service.get_addresses_v4().into_iter().find(|address| !address.is_loopback()) {
+                let heard = (ip.to_string(), service.get_port());
+                wbs_log::info("IS-07", &format!("MQTT broker heard: {}:{}", heard.0, heard.1));
+                *HEARD.lock().unwrap() = Some(heard);
             }
         }
     }
@@ -155,24 +157,24 @@ fn set_connected(on: bool) {
 ///
 /// Why: run() calls it for each connection. It sends PINGREQ to keep the connection open.
 fn session(host: &str, port: u16) -> Result<(), String> {
-    let mut c = TcpStream::connect_timeout(
-        &std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|e| e.to_string())?.next().ok_or("no address")?,
+    let mut stream = TcpStream::connect_timeout(
+        &std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map_err(|error| error.to_string())?.next().ok_or("no address")?,
         Duration::from_secs(3),
     )
-    .map_err(|e| e.to_string())?;
-    c.set_read_timeout(Some(Duration::from_secs(3))).ok();
+    .map_err(|error| error.to_string())?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).ok();
     let client = format!("wbs-is07-{}", crate::host_name());
-    c.write_all(&connect_packet(&client, &status_topic(), &status_msg(false), 60)).map_err(|e| e.to_string())?;
-    let mut ack = [0u8; 4];
-    c.read_exact(&mut ack).map_err(|e| format!("CONNACK: {e}"))?;
-    if ack[0] != 0x20 || ack[3] != 0 {
-        return Err(format!("refused (code {})", ack[3]));
+    stream.write_all(&connect_packet(&client, &status_topic(), &status_message(false), 60)).map_err(|error| error.to_string())?;
+    let mut acknowledgement = [0u8; 4];
+    stream.read_exact(&mut acknowledgement).map_err(|error| format!("CONNACK: {error}"))?;
+    if acknowledgement[0] != 0x20 || acknowledgement[3] != 0 {
+        return Err(format!("refused (code {})", acknowledgement[3]));
     }
-    c.set_read_timeout(Some(Duration::from_millis(50))).ok();
+    stream.set_read_timeout(Some(Duration::from_millis(50))).ok();
     let changes = crate::listen();
-    c.write_all(&publish_packet(&status_topic(), &status_msg(true), true)).map_err(|e| e.to_string())?;
-    for t in crate::all() {
-        c.write_all(&publish_packet(&topic(&t), &t.state().to_string(), true)).map_err(|e| e.to_string())?;
+    stream.write_all(&publish_packet(&status_topic(), &status_message(true), true)).map_err(|error| error.to_string())?;
+    for tally in crate::all() {
+        stream.write_all(&publish_packet(&topic(&tally), &tally.state().to_string(), true)).map_err(|error| error.to_string())?;
         PUBLISHED.fetch_add(1, Ordering::Relaxed);
     }
     set_connected(true);
@@ -182,15 +184,15 @@ fn session(host: &str, port: u16) -> Result<(), String> {
     let mut sink = [0u8; 512];
     loop {
         if wbs_common::is_shutting_down() {
-            let _ = c.write_all(&publish_packet(&status_topic(), &status_msg(false), true));
-            let _ = c.write_all(&[0xe0, 0]); // DISCONNECT.
+            let _ = stream.write_all(&publish_packet(&status_topic(), &status_message(false), true));
+            let _ = stream.write_all(&[0xe0, 0]); // DISCONNECT.
             return Ok(());
         }
         match changes.recv_timeout(Duration::from_millis(500)) {
-            Ok((src, msg)) => {
-                if crate::node::sender_on(&src, true) {
-                    if let Some(t) = crate::find_source(&src) {
-                        c.write_all(&publish_packet(&topic(&t), &msg, true)).map_err(|e| e.to_string())?;
+            Ok((source_id, message)) => {
+                if crate::node::sender_on(&source_id, true) {
+                    if let Some(tally) = crate::find_source(&source_id) {
+                        stream.write_all(&publish_packet(&topic(&tally), &message, true)).map_err(|error| error.to_string())?;
                         PUBLISHED.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -200,36 +202,36 @@ fn session(host: &str, port: u16) -> Result<(), String> {
         }
         if ping.elapsed() > Duration::from_secs(30) {
             ping = Instant::now();
-            c.write_all(&[0xc0, 0]).map_err(|e| e.to_string())?; // PINGREQ.
+            stream.write_all(&[0xc0, 0]).map_err(|error| error.to_string())?; // PINGREQ.
         }
         // Read PINGRESP and each other packet from the broker, and drop them.
-        match c.read(&mut sink) {
+        match stream.read(&mut sink) {
             Ok(0) => return Err("the broker closed".into()),
             Ok(_) => {}
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
-            Err(e) => return Err(e.to_string()),
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted) => {}
+            Err(error) => return Err(error.to_string()),
         }
     }
 }
 
-/// The MQTT thread: it connects to a broker when there is one, and again 5 s after the connection drops.
+/// The MQTT thread: it connects to a broker when there is one, and again 5 seconds after the connection drops.
 ///
 /// Why: lib.rs start() starts it when the node serves.
 pub fn run() {
-    static B: OnceLock<()> = OnceLock::new();
-    B.get_or_init(|| {
+    static BROWSER_STARTED: OnceLock<()> = OnceLock::new();
+    BROWSER_STARTED.get_or_init(|| {
         std::thread::Builder::new().name("is07-mqtt-browse".into()).spawn(browse).ok();
     });
     loop {
         if wbs_common::is_shutting_down() {
             return;
         }
-        if let Some((h, p)) = broker() {
-            if let Err(e) = session(&h, p) {
-                if ERROR.lock().unwrap().as_deref() != Some(e.as_str()) {
-                    wbs_log::warn("IS-07", &format!("MQTT {h}:{p}: {e}"));
+        if let Some((host, port)) = broker() {
+            if let Err(error) = session(&host, port) {
+                if ERROR.lock().unwrap().as_deref() != Some(error.as_str()) {
+                    wbs_log::warn("IS-07", &format!("MQTT {host}:{port}: {error}"));
                 }
-                *ERROR.lock().unwrap() = Some(e);
+                *ERROR.lock().unwrap() = Some(error);
             }
             set_connected(false);
         }
@@ -243,13 +245,14 @@ mod tests {
 
     #[test]
     fn remaining_length_is_variable() {
-        let p = publish_packet("t", &"x".repeat(200), true);
-        assert_eq!(p[0], 0x31);
+        let publish = publish_packet("t", &"x".repeat(200), true);
+        assert_eq!(publish[0], 0x31);
         // 2 + 1 + 200 = 203 = 0xcb 0x01.
-        assert_eq!(&p[1..3], &[0xcb, 0x01]);
-        let c = connect_packet("c", "w", "{}", 60);
-        assert_eq!(c[0], 0x10);
-        assert_eq!(&c[2..8], b"\x00\x04MQTT");
-        assert_eq!(c[9], 0x26);
+        assert_eq!(&publish[1..3], &[0xcb, 0x01]);
+        let connect = connect_packet("c", "w", "{}", 60);
+        assert_eq!(connect[0], 0x10);
+        assert_eq!(&connect[2..8], b"\x00\x04MQTT");
+        assert_eq!(connect[9], 0x26);
+
     }
 }

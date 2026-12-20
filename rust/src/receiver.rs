@@ -1,0 +1,203 @@
+// Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
+//! TALLY IN: the node's one IS-07 receiver. It takes the IS-07 source of another node.
+//!
+//! IS-05 connects it (PATCH staged, activate_immediate), or a pick on the face does. It subscribes over the sender's
+//! WebSocket, sends health each 5 seconds, and shows the state as it comes.
+//!
+//! Why it is a separate file: it is the receiving side of IS-07. connection.rs calls follow() after each activation; lib.rs
+//! and plugin.rs call status() and pick(). WILD (the list of other senders) is in wild.rs; this file re-exports it.
+
+use serde_json::{json, Value};
+use std::io::ErrorKind;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tungstenite::{Error, Message};
+
+pub use crate::wild::{run_wild, wild};
+
+/// The state of TALLY IN: what is active, the connection, and the last value received.
+///
+/// Why: status() shows it, and the receive thread writes it.
+#[derive(Default, Clone)]
+struct TallyIn {
+    /// What is active (the IS-05 receiver's active, connection.rs).
+    active: Value,
+    connected: bool,
+    label: String,
+    value: Value,
+    event_type: String,
+    at: f64,
+    error: Option<String>,
+    since: f64,
+    received: u64,
+}
+
+/// Gives the one TALLY IN state. Why: follow(), status() and the receive thread share it.
+fn tally_in() -> &'static Mutex<TallyIn> {
+    static TALLY_IN: OnceLock<Mutex<TallyIn>> = OnceLock::new();
+    TALLY_IN.get_or_init(|| Mutex::new(TallyIn::default()))
+}
+
+/// The number of the current connection. Why: a new connection makes the old thread stop.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Gives the time of the last activation. Why: node.rs gives the receiver this version.
+pub fn since() -> f64 {
+    tally_in().lock().unwrap().since
+}
+
+/// Gives TALLY IN's state for GET /api/is07 and the devices list. Why: the face shows what TALLY IN takes.
+pub fn status() -> Value {
+    let state = tally_in().lock().unwrap();
+    let transport = &state.active["transport_params"][0];
+    json!({"sender_id": state.active["sender_id"], "active": state.active["master_enable"].as_bool().unwrap_or(false), "connection_uri": transport["connection_uri"],
+           "source_id": transport["ext_is_07_source_id"], "connected": state.connected, "label": state.label, "value": state.value,
+           "event_type": state.event_type, "at": state.at, "error": state.error, "received": state.received})
+}
+
+/// Follows a change of TALLY IN's active (an IS-05 activation): connects to the new sender, or lets go.
+///
+/// Why: connection.rs calls it after each activation of the receiver.
+pub fn follow(active: &Value) {
+    let mut state = tally_in().lock().unwrap();
+    state.active = active.clone();
+    state.since = wbs_common::now_f64();
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    state.connected = false;
+    state.error = None;
+    state.value = Value::Null;
+    state.received = 0;
+    let transport = active["transport_params"][0].clone();
+    if active["master_enable"].as_bool().unwrap_or(false) && transport["connection_uri"].is_string() {
+        std::thread::Builder::new().name("is07-tally-in".into()).spawn(move || receive(generation, transport)).ok();
+    }
+}
+
+/// Applies the face's pick {sender_id, connection_uri, source_id, rest} (null: off) as an immediate IS-05 activation.
+///
+/// Why: a pick on the face and a PATCH from a controller go through the same IS-05 path.
+pub fn pick(choice: &Value) -> Result<Value, String> {
+    let id = crate::node::receiver_id();
+    let body = if choice.is_null() {
+        json!({"sender_id": null, "master_enable": false, "activation": {"mode": "activate_immediate"}})
+    } else {
+        json!({"sender_id": choice["sender_id"], "master_enable": true, "activation": {"mode": "activate_immediate"},
+               "transport_params": [{"connection_uri": choice["connection_uri"], "ext_is_07_source_id": choice["source_id"], "ext_is_07_rest_api_url": choice["rest"]}]})
+    };
+    let (code, reply) = crate::connection::patch(&id, crate::connection::Kind::Receiver, "", &body);
+    if code < 300 { Ok(reply) } else { Err(reply["error"].as_str().unwrap_or("refused").to_string()) }
+}
+
+/// Changes the state only when connection `generation` is still the current one. Why: an old thread must not write.
+fn note(generation: u64, change: impl FnOnce(&mut TallyIn)) {
+    if GENERATION.load(Ordering::SeqCst) == generation {
+        change(&mut tally_in().lock().unwrap());
+    }
+}
+
+/// Makes the HTTP (Hypertext Transfer Protocol) agent (2 second time limit). Why: the receive thread and WILD read Events APIs with it.
+pub(crate) fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(2)).build()
+}
+
+/// The receive thread of connection `generation`: subscribe, send health each 5 seconds, take each state. When the
+/// connection drops, it connects again after 5 seconds.
+///
+/// Why: follow() starts it for each new active sender.
+fn receive(generation: u64, transport: Value) {
+    let uri = transport["connection_uri"].as_str().unwrap_or("").to_string();
+    let source_id = transport["ext_is_07_source_id"].as_str().unwrap_or("").to_string();
+    // Read the state from the Events API (Application Programming Interface) first, so that TALLY IN is in step from
+    // the start.
+    if let Some(rest) = transport["ext_is_07_rest_api_url"].as_str() {
+        let rest = rest.trim_end_matches('/');
+        if let Ok(first_state) = get_json(&agent(), &format!("{rest}/state")).ok_or(()) {
+            note(generation, |state| {
+                state.value = crate::value_of(&first_state["payload"]);
+                state.event_type = first_state["event_type"].as_str().unwrap_or("").into();
+                state.at = wbs_common::now_f64();
+            });
+        }
+    }
+    while GENERATION.load(Ordering::SeqCst) == generation && !wbs_common::is_shutting_down() {
+        if uri.is_empty() || source_id.is_empty() {
+            note(generation, |state| state.error = Some("no connection_uri / ext_is_07_source_id".into()));
+            return;
+        }
+        match tungstenite::connect(uri.as_str()) {
+            Ok((mut socket, _)) => {
+                if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                }
+                note(generation, |state| { state.connected = true; state.error = None; });
+                let subscription = json!({"command": "subscription", "sources": [source_id]}).to_string();
+                let mut ok = socket.send(Message::text(subscription)).is_ok();
+                let mut health = Instant::now() - Duration::from_secs(5);
+                while ok && GENERATION.load(Ordering::SeqCst) == generation && !wbs_common::is_shutting_down() {
+                    if health.elapsed() >= Duration::from_secs(5) {
+                        health = Instant::now();
+                        let health_command = json!({"command": "health", "timestamp": crate::tai(wbs_common::now_f64())}).to_string();
+                        ok = socket.send(Message::text(health_command)).is_ok();
+                    }
+                    match socket.read() {
+                        Ok(Message::Text(text)) => {
+                            let Ok(message) = serde_json::from_str::<Value>(text.as_str()) else { continue };
+                            match message["message_type"].as_str() {
+                                Some("state") if message["identity"]["source_id"] == source_id.as_str() => note(generation, |state| {
+                                    state.value = crate::value_of(&message["payload"]);
+                                    state.event_type = message["event_type"].as_str().unwrap_or("").into();
+                                    state.at = wbs_common::now_f64();
+                                    state.received += 1;
+                                }),
+                                Some("shutdown") | Some("reboot") => note(generation, |state| state.error = Some(format!("the sender said {}", message["message_type"].as_str().unwrap_or("")))),
+                                _ => {}
+                            }
+                        }
+                        Ok(Message::Close(_)) => ok = false,
+                        Ok(_) => {}
+                        Err(Error::Io(error)) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                        Err(_) => ok = false,
+                    }
+                }
+                let _ = socket.close(None);
+                note(generation, |state| state.connected = false);
+            }
+            Err(error) => note(generation, |state| { state.connected = false; state.error = Some(error.to_string()); }),
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// The most bytes get_json() reads of one answer. Why: Tap #37, a node listing thousands of senders.
+const GET_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Gets one URL (Uniform Resource Locator) as JSON (JavaScript Object Notation), or None (also when the answer is
+/// over GET_LIMIT). Why: the receive thread and WILD read Events and NMOS (Networked Media Open Specifications) APIs
+/// with it.
+pub(crate) fn get_json(http_agent: &ureq::Agent, url: &str) -> Option<Value> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    http_agent.get(url).call().ok()?.into_reader().take(GET_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > GET_LIMIT {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pick_is_an_is05_activation_and_null_lets_go() {
+        let sender_id = "11111111-2222-5333-8444-555555555555";
+        pick(&json!({"sender_id": sender_id, "connection_uri": "ws://127.0.0.1:1/x", "source_id": "abc", "rest": null})).unwrap();
+        assert_eq!(status()["sender_id"], sender_id);
+
+        assert_eq!(status()["source_id"], "abc");
+        assert!(pick(&json!({"sender_id": "nope", "connection_uri": "ws://x/"})).is_err());
+        pick(&Value::Null).unwrap();
+        assert_eq!(status()["active"], false);
+    }
+}
