@@ -71,7 +71,7 @@ use std::time::Duration;
 
 /// GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN).
 ///
-/// The tallies come in pages of at most `limit` (at most PAGE_MAX), oldest change first. When more are left, `more` is
+/// The tallies come in pages of at most `limit` (at most PAGE_MAXIMUM), oldest change first. When more are left, `more` is
 /// true and `rev` is the revision of the last tally in this page: ask again with ?since=rev for the next page. When
 /// all came, `rev` is the store's revision. `head` is always the store's revision. Thus a client that asks
 /// ?since=rev each time (the face, LOGIC) gets them all, page by page.
@@ -185,7 +185,7 @@ pub fn shutdown() {
         let (source_id, flow, ..) = tally.ids();
         let message = json!({"identity": {"source_id": source_id, "flow_id": flow}, "timing": {"creation_timestamp": tai(wbs_common::now_f64())}, "message_type": "shutdown"});
         let out: Out = (source_id, Arc::new(message.to_string()));
-        for subscriber in &store.outs {
+        for subscriber in &store.output_senders {
             let _ = subscriber.send(out.clone());
         }
     }

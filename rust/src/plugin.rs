@@ -36,7 +36,7 @@ impl Plugin for Is07 {
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
             let since = qs_int(query, "since", 0)?.max(0) as u64;
-            let limit = qs_int(query, "limit", crate::PAGE_MAX as i64)?.max(1) as usize;
+            let limit = qs_int(query, "limit", crate::PAGE_MAXIMUM as i64)?.max(1) as usize;
             Ok(json_reply(&crate::status(since, limit)))
         })
     }
