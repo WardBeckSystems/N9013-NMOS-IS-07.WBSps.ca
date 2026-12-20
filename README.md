@@ -20,7 +20,7 @@ NMOS → NMOS IS-07. It sends every channel-on lamp, lit lamp and selection key 
 | a latching key (`aria-pressed`, a switch) | true while pressed |
 | a selection key (a button that lights when picked) | true while picked |
 | **SIG** on every MXL flow, from the TAP itself | true while any channel peaks over −50 dBFS (1 s hold) |
-| **every parameter** of the Tap's registry (`/api/params`, from the TAP itself, no page needed) | its value, typed: `faders/3/level` a `number` (/type: min, max, step in hundredths, unit `dB`), a bool `boolean`, an enum `string/enum/<name>` with its values, text `string` |
+| **every parameter** of the Tap's registry (`/api/params`, from the TAP itself, no page needed) | its value, typed: `faders/3/level` a `number` (/type: min, max, step in hundredths, unit `dB`), a bool `boolean`, an enum `string/enum/<name>` with its values, text `string`; a tally from the start, with the empty value of its type (false, 0, "") until its device answers |
 
 Each tally is one IS-07 event source, flow and sender on this module's own NMOS node:
 
@@ -301,7 +301,7 @@ node tools/module-test.mjs NMOS-IS-07.WBSps.ca
 | `rust/src/rx.rs` | TALLY IN, the node's IS-07 receiver |
 | `rust/src/wild.rs` | WILD: the IS-07 senders of other nodes, with their state |
 | `rust/src/sig.rs` | The SIG tallies (signal on each MXL flow) |
-| `rust/src/params.rs` | The Tap's parameter registry as typed tallies |
+| `rust/src/parameters.rs` | The Tap's parameter registry as typed tallies, every parameter from the start |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the start |
 | `rust/examples/use_it.rs` | The example: a tally in, its IS-07 message out |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
