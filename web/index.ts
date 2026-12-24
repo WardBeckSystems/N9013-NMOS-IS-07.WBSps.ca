@@ -217,7 +217,7 @@ export class Is07View {
       row(isOn(tallyEvent.value), tallyEvent.label, `${new Date(tallyEvent.at * 1000).toLocaleTimeString([], { hour12: false })} ${shown(tallyEvent.value)}`, '', tallyEvent.path));
     const wild = (answer.wild ?? []).map((wildSender: any) => {
       const mine = answer.rx?.sender_id === wildSender.sender_id && answer.rx?.active;
-      const receiveKey = wildSender.transport === 'websocket' ? `<button type="button" class="dv-key${mine ? ' dv-on' : ''}" data-is07-rx="${escapeHtml(wildSender.sender_id)}" aria-pressed="${!!mine}" title="Into TALLY IN">RX</button>` : '';
+      const receiveKey = wildSender.transport === 'websocket' ? `<button type="button" class="wbs-key dv-key${mine ? ' dv-on' : ''}" data-is07-rx="${escapeHtml(wildSender.sender_id)}" aria-pressed="${!!mine}" title="Into TALLY IN">RX</button>` : '';
       return row(isOn(wildSender.value), wildSender.label || wildSender.sender_id, `${escapeHtml(wildSender.transport)} ${shown(wildSender.value)}`, receiveKey, `${wildSender.description ?? ''} · ${wildSender.connection_uri ?? wildSender.topic ?? ''} · from ${wildSender.from}`);
     });
     const tallyIn = answer.rx ?? {};
