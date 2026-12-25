@@ -289,6 +289,8 @@ node tools/module-test.mjs NMOS-IS-07.WBSps.ca
   Send `{"rx": null}` to let it go.
 - **To read:** `GET /api/is07?since=<rev>&limit=<count>`. While `more` is true, ask again with `since=<rev>`.
 - **Writes to :9013:** a web page that the Tap does not know cannot write (403). See `WBS_ALLOW_ORIGINS`.
+- **The WebSocket:** a web page that the Tap does not know cannot open it (403). A program that sends no `Origin`, or
+  the node's own address, connects. The HTTP reads stay open to every page, as IS-04, IS-05 and IS-07 require.
 - **As a crate:** `wbs-is07` builds in the workspace of the Ward-Beck Audio Tap.
   [rust/examples/use_it.rs](rust/examples/use_it.rs) sets a tally and reads its IS-07 message:
   `cargo run -p wbs-is07 --example use_it`.

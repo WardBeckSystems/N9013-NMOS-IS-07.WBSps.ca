@@ -172,6 +172,38 @@ mod tests {
         }
     }
 
+    /// The WebSocket upgrade: a foreign page, a sandboxed frame and a rebound name get 403; a program, a Ward-Beck page
+    /// and a client that sends the node's own address subscribe.
+    #[test]
+    fn a_foreign_page_gets_no_websocket() {
+        use tungstenite::client::IntoClientRequest;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || connection(stream));
+            }
+        });
+        let open = |origin: Option<&str>, host: Option<&str>| {
+            let mut request = format!("ws://127.0.0.1:{port}{WEBSOCKET_PATH}").into_client_request().unwrap();
+            if let Some(origin) = origin {
+                request.headers_mut().insert("Origin", origin.parse().unwrap());
+            }
+            if let Some(host) = host {
+                request.headers_mut().insert("Host", host.parse().unwrap());
+            }
+            tungstenite::client(request, TcpStream::connect(("127.0.0.1", port)).unwrap()).map(|_| ()).map_err(|error| error.to_string())
+        };
+        let own = format!("http://127.0.0.1:{port}");
+        for origin in [None, Some("https://xtm.wbsps.ca"), Some(own.as_str())] {
+            assert_eq!(open(origin, None), Ok(()), "{origin:?}");
+        }
+        for (origin, host) in [("https://evil.example", None), ("null", None), ("http://evil.example:9013", Some("evil.example:9013"))] {
+            let error = open(Some(origin), host).expect_err(origin);
+            assert!(error.contains("403"), "{origin}: {error}");
+        }
+    }
+
     /// With WBS_CONTROL_PEERS set, a PATCH or a bulk POST from an address that is not listed (and with no token) gets
     /// 403; a GET still answers, and a listed address writes.
     #[test]

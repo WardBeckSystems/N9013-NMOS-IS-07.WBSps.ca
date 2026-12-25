@@ -7,6 +7,10 @@
 //! 5 s, and gets a health message back. When no health comes for 12 s, the connection closes. A source that IS-05
 //! switched off (master_enable false) sends nothing.
 //!
+//! An unknown web page gets 403 at the upgrade, by the rule of a write on the node ports (wbs_common::guard::node_may_write):
+//! CORS (Cross-Origin Resource Sharing) does not cover a WebSocket, so a browser lets every page open one and read it. A
+//! receiver that is a program sends no Origin, or the node's own address, and is not refused.
+//!
 //! Why it is a separate file: it is the WebSocket transport alone. node.rs accepts the connections and calls serve().
 
 use serde_json::{json, Value};
@@ -14,7 +18,10 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
+use tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tungstenite::http::StatusCode;
 use tungstenite::{Error, Message};
+use wbs_common::guard;
 
 /// The time without a health command after which the connection closes. Why: IS-07 closes a silent receiver.
 const HEALTH_GONE: Duration = Duration::from_secs(12);
@@ -47,10 +54,29 @@ pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
 pub fn serve(stream: TcpStream) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let peer = stream.peer_addr().map(|address| address.to_string()).unwrap_or_default();
-    let mut socket = match tungstenite::accept(stream) {
+    let refused = std::cell::Cell::new(false);
+    // The error type of this closure is the one that tungstenite's handshake takes.
+    #[allow(clippy::result_large_err)]
+    let page_check = |request: &Request, response: Response| -> Result<Response, ErrorResponse> {
+        // A header that is not UTF-8 is still a header: it must not count as missing.
+        let header = |name: &str| request.headers().get(name).map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+        let origin = header("origin");
+        if guard::node_may_write(origin.as_deref(), header("host").as_deref(), guard::policy()) {
+            return Ok(response);
+        }
+        refused.set(true);
+        guard::log_refusal(&format!("origin {}", origin.unwrap_or_default()), "WebSocket", &format!("{} on the IS-07 port", request.uri().path()), &peer);
+        let mut refusal = ErrorResponse::new(Some("this web page may not subscribe (WBS_ALLOW_ORIGINS)".to_string()));
+        *refusal.status_mut() = StatusCode::FORBIDDEN;
+        Err(refusal)
+    };
+    let mut socket = match tungstenite::accept_hdr(stream, page_check) {
         Ok(socket) => socket,
         Err(error) => {
-            wbs_log::warn("IS-07", &format!("WebSocket handshake from {peer}: {error}"));
+            // log_refusal has the line for a refused page, one time for each origin.
+            if !refused.get() {
+                wbs_log::warn("IS-07", &format!("WebSocket handshake from {peer}: {error}"));
+            }
             return;
         }
     };
