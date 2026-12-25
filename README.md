@@ -202,8 +202,8 @@ Crate [`wbs-is07`](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/
 | `fn status(since: u64, limit: usize) -> Value` | GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN). |
 | `fn devices() -> Vec<wbs_plugin::Device>` | Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a source of it), the TALLY IN receiver and the MQTT client. |
 | `fn live() -> bool` | Tells if the node serves: not when the install profile announces nothing (listen, local) or in a dry run. |
-| `fn start()` | Starts the module's threads: params, the node (and its registrar), MQTT, SIG and WILD. |
-| `fn shutdown()` | Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 ms. |
+| `fn start()` | Starts the module's threads: parameters, the node (and its registrar), MQTT, signal and WILD. |
+| `fn shutdown()` | Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 milliseconds. |
 
 ### Face
 
@@ -283,9 +283,40 @@ node tools/module-test.mjs NMOS-IS-07.WBSps.ca
 - **As a tally source:** point any IS-07 receiver at the WebSocket or the MQTT topics above. No change to the console.
 - **As a place for your own tallies:** `POST /api/is07` with
   `{"lamps": {"demo/on-air": {"label": "ON AIR", "group": "DEMO", "value": true}}}`. It is an NMOS sender at once.
+- **The reply:** `POST` gives `{changed, rx, rev, boot}`. `changed` and `rx` show only when you send `lamps` or `rx`.
+  A refused `rx` pick is in `rx.error`.
+- **To take a source into TALLY IN:** send `{"rx": {"connection_uri": "ws://…", "source_id": "…"}}`.
+  Send `{"rx": null}` to let it go.
+- **To read:** `GET /api/is07?since=<rev>&limit=<count>`. While `more` is true, ask again with `since=<rev>`.
+- **Writes to :9013:** a web page that the Tap does not know cannot write (403). See `WBS_ALLOW_ORIGINS`.
 - **As a crate:** `wbs-is07` builds in the workspace of the Ward-Beck Audio Tap.
   [rust/examples/use_it.rs](rust/examples/use_it.rs) sets a tally and reads its IS-07 message:
   `cargo run -p wbs-is07 --example use_it`.
+
+## Install and deploy
+
+The IS-07 node is part of the Ward-Beck Audio Tap. You do not install it separately.
+
+1. Install the Audio Tap. Do the steps in the [Quick Start of the Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap#readme).
+2. Open the XTM at [#discovery-4](https://xtm.wbsps.ca/#discovery-4).
+
+To deploy a change (maintainer):
+
+1. Commit the change in its repository. Then move the submodule pointer in the XTM and in the Tap.
+2. Engine: in the Tap, run `cargo build --release`. Then run `bash linux/install.sh`.
+3. Face: in the XTM, run `python3 deploy.py --dry-run --no-bump`. This builds and tests, but does not upload.
+4. Run `python3 deploy.py` to upload the XTM.
+
+## MIDI 2.0
+
+MIDI (Musical Instrument Digital Interface) 2.0 profile: [midi/README.md](midi/README.md) and
+[midi/profile.json](midi/profile.json). A tool writes these files. Do not edit them.
+
+- The profile is a draft. It uses the development manufacturer identifier 7D.
+- The profile is not registered with the MIDI Association.
+- Bucket CONTROL (19), profile `7D 00 00 13 01`.
+- This module publishes no parameters of its own. Thus the profile lists none.
+- The [MIDI module](https://github.com/WardBeckSystems/MIDI.WBSps.ca) of the Tap serves the MIDI devices.
 
 ## Files
 
@@ -295,12 +326,12 @@ node tools/module-test.mjs NMOS-IS-07.WBSps.ca
 | `rust/src/node.rs` | The NMOS node's resources and routes (IS-04 Node API, IS-05, IS-07 Events API) |
 | `rust/src/http.rs` | The node's HTTP/1.1 listener on :9013 (and the WebSocket upgrade) |
 | `rust/src/registrar.rs` | The registration with a registry, or the advertisement peer to peer |
-| `rust/src/conn.rs` | The IS-05 Connection API: staged, active, activations, bulk |
-| `rust/src/wsock.rs` | The IS-07 WebSocket, the sending side |
+| `rust/src/connection.rs` | The IS-05 Connection API: staged, active, activations, bulk |
+| `rust/src/websocket.rs` | The IS-07 WebSocket, the sending side |
 | `rust/src/mqtt.rs` | The IS-07 MQTT client |
-| `rust/src/rx.rs` | TALLY IN, the node's IS-07 receiver |
+| `rust/src/receiver.rs` | TALLY IN, the node's IS-07 receiver |
 | `rust/src/wild.rs` | WILD: the IS-07 senders of other nodes, with their state |
-| `rust/src/sig.rs` | The SIG tallies (signal on each MXL flow) |
+| `rust/src/signal.rs` | The SIG tallies (signal on each MXL flow) |
 | `rust/src/parameters.rs` | The Tap's parameter registry as typed tallies, every parameter from the start |
 | `rust/src/plugin.rs` | The plugin for the Tap host: the route, the devices and the start |
 | `rust/examples/use_it.rs` | The example: a tally in, its IS-07 message out |
