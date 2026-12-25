@@ -10,7 +10,7 @@
 
 use serde_json::json;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
 use wbs_common::guard;
@@ -53,7 +53,13 @@ pub fn serve() -> Option<u16> {
 /// Serves one HTTP connection, request by request, until it closes. A WebSocket upgrade becomes an IS-07 WebSocket.
 ///
 /// Why: serve() starts one thread with it for each connection.
-fn connection(mut stream: TcpStream) {
+fn connection(stream: TcpStream) {
+    let peer = stream.peer_addr().ok().map(|address| address.ip());
+    connection_from(stream, peer);
+}
+
+/// `connection`, with the caller's address given. Why: a test gives an address of another machine.
+fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     // Peek at the head. Leave a WebSocket's handshake for tungstenite to read.
     let mut peeked = vec![0u8; 16384];
@@ -97,7 +103,8 @@ fn connection(mut stream: TcpStream) {
             "OPTIONS" => (200, "text/plain", String::new()),
             "GET" | "HEAD" => get(&url).unwrap_or_else(|| error(404, "not found")),
             // Reads are open to every page, as the specification requires; writes are not (wbs_common::guard, "The node
-            // ports", gives the reasons).
+            // ports", gives the reasons). While `WBS_CONTROL_PEERS` is set, a write needs an allowed address or a token.
+            "PATCH" | "POST" if !guard::control_write_allowed(peer, header("authorization").as_deref()) => error(403, guard::CONTROL_PEER_REFUSAL),
             "PATCH" | "POST" if !guard::node_may_write(header("origin").as_deref(), header("host").as_deref(), guard::policy()) => {
                 let peer = stream.peer_addr().map(|address| address.ip().to_string()).unwrap_or_default();
                 guard::log_refusal(&format!("origin {}", header("origin").unwrap_or_default()), &method, &format!("{url} on the IS-07 port"), &peer);
@@ -110,7 +117,7 @@ fn connection(mut stream: TcpStream) {
         };
         let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
         let out = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type\r\n{}\r\n",
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n{}\r\n",
             text.len(),
             if close { "Connection: close\r\n" } else { "" }
         );
@@ -163,6 +170,38 @@ mod tests {
             let answer = ask("PATCH", &staged, origin, off);
             assert!(answer.starts_with("HTTP/1.1 200"), "{origin:?}: {answer}");
         }
+    }
+
+    /// With WBS_CONTROL_PEERS set, a PATCH or a bulk POST from an address that is not listed (and with no token) gets
+    /// 403; a GET still answers, and a listed address writes.
+    #[test]
+    fn an_unlisted_address_reads_and_does_not_write() {
+        crate::set("test/peers/ON", "PEERS ON", "TEST", json!(false), "xtm");
+        let sender_id = ids_of("test/peers/ON").2;
+        wbs_common::guard::set_control_peers(Some("192.0.2.10"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ask = |peer: &str, method: &str, path: &str, body: &str| -> String {
+            let peer: IpAddr = peer.parse().unwrap();
+            let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let (served, _) = listener.accept().unwrap();
+            std::thread::spawn(move || connection_from(served, Some(peer)));
+            write!(stream, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        let staged = format!("/x-nmos/connection/v1.1/single/senders/{sender_id}/staged");
+        let off = r#"{"master_enable": false, "activation": {"mode": "activate_immediate"}}"#;
+        for answer in [ask("192.0.2.99", "PATCH", &staged, off), ask("192.0.2.99", "POST", "/x-nmos/connection/v1.1/bulk/senders", "[]")] {
+            assert!(answer.starts_with("HTTP/1.1 403") && answer.contains("WBS_CONTROL_PEERS"), "{answer}");
+        }
+        assert!(ask("192.0.2.99", "GET", &staged, "").starts_with("HTTP/1.1 200"));
+        for allowed in ["192.0.2.10", "127.0.0.1"] {
+            let answer = ask(allowed, "PATCH", &staged, off);
+            assert!(answer.starts_with("HTTP/1.1 200"), "{allowed}: {answer}");
+        }
+        wbs_common::guard::set_control_peers(None);
     }
 
     /// A 1 mebibyte header line gets 431 or a close, on the first request and on a kept-alive one; the node still answers
