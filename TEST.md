@@ -33,3 +33,11 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
 
 Last test by hand: per the README, AMWA nmos-testing in a network namespace of its own gave IS-04-01 47 pass,
 IS-05-01 57 pass, IS-07-01 17 pass, none failing (date not recorded).
+
+## Test this repository alone
+
+A clone of this repository is enough: the shared crates come from git.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml
+```
