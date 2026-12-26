@@ -30,13 +30,12 @@ import { shownEvery } from '../../src/modules/visible-loop';
 import { layoutFootTitles } from '../../src/modules/foot-title';
 import { mountToolkit } from '../../src/modules/nmos';
 import { tapBase } from '../../src/core/tap-base';
+import { escapeMarkup } from '../../src/core/escape-markup';
 
 /** The Tap's address. Why: the face reads and writes /api/is07 on the local Tap. */
 const DAEMON = tapBase();
 /** The time between two polls, in milliseconds. Why: tallies change fast; the poll runs only while the view shows. */
 const POLL_MILLISECONDS = 1000;
-/** Escapes text for HTML (HyperText Markup Language). Why: labels and values come from the network and go into innerHTML. */
-const escapeHtml = (value: unknown) => String(value ?? '').replace(/[&<>"]/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[character]!));
 
 /** One tally as GET /api/is07 gives it. Why: the view keeps each tally by its path between polls. */
 interface Tally { path: string; label: string; group: string; value: unknown; type: string; from: string; at: number; rev: number; source_id: string; sender_id: string }
@@ -44,7 +43,7 @@ interface Tally { path: string; label: string; group: string; value: unknown; ty
 /** Tells if a value is "on": true, a number other than 0, or a text that is not empty. Why: only "on" tallies show. */
 const isOn = (value: unknown) => value === true || (typeof value === 'number' && value !== 0) || (typeof value === 'string' && value !== '');
 /** Gives a value as text (nothing for a boolean, 2 decimals for a number). Why: the lamp shows a boolean. */
-const shown = (value: unknown) => (typeof value === 'boolean' ? '' : escapeHtml(typeof value === 'number' ? +value.toFixed(2) : value));
+const shown = (value: unknown) => (typeof value === 'boolean' ? '' : escapeMarkup(typeof value === 'number' ? +value.toFixed(2) : value));
 
 /**
  * The IS-07 view: NODE, one module for each view, PIPE, WILD and TALLY IN.
@@ -147,16 +146,16 @@ export class Is07View {
     this.key = key;
     // A line of the IS-07's scribble card. Its square key is green while true ("if it glows it goes").
     const row = (lit: boolean, name: string, sub = '', extra = '', title = '') =>
-      `<div class="dv-row is07-row${lit ? ' dv-live' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}><span class="dv-strip${extra ? ' is07-keyed' : ''}"><span class="dv-name">${escapeHtml(name)}</span>${sub ? `<span class="dv-sub">${sub}</span>` : ''}${extra}</span><span class="dv-sq" aria-hidden="true"></span></div>`;
+      `<div class="dv-row is07-row${lit ? ' dv-live' : ''}"${title ? ` title="${escapeMarkup(title)}"` : ''}><span class="dv-strip${extra ? ' is07-keyed' : ''}"><span class="dv-name">${escapeMarkup(name)}</span>${sub ? `<span class="dv-sub">${sub}</span>` : ''}${extra}</span><span class="dv-sq" aria-hidden="true"></span></div>`;
     const firstNode = answer?.node ?? {}, firstMqtt = answer?.mqtt ?? {};
     // The transports that an IS-07 sends on, lit while they carry ("if it glows it goes").
-    const transports = `<div class="is07-tx"><span class="is07-lamp${firstNode.live && answer?.subscribers > 0 ? ' on' : ''}" title="${escapeHtml(`WebSocket ${firstNode.ws ?? ''}: ${answer?.subscribers ?? 0} receiver(s)`)}">WS</span><span class="is07-lamp${firstMqtt.connected ? ' on' : ''}" title="${escapeHtml(firstMqtt.connected ? `MQTT ${firstMqtt.broker}: ${firstMqtt.published} published` : 'MQTT: no broker')}">MQTT</span></div>`;
+    const transports = `<div class="is07-tx"><span class="is07-lamp${firstNode.live && answer?.subscribers > 0 ? ' on' : ''}" title="${escapeMarkup(`WebSocket ${firstNode.ws ?? ''}: ${answer?.subscribers ?? 0} receiver(s)`)}">WS</span><span class="is07-lamp${firstMqtt.connected ? ' on' : ''}" title="${escapeMarkup(firstMqtt.connected ? `MQTT ${firstMqtt.broker}: ${firstMqtt.published} published` : 'MQTT: no broker')}">MQTT</span></div>`;
     const moduleHtml = (label: string, rows: string[], empty = '', first = '', cards?: string[][]) => {
       const chunks: string[][] = cards ?? [];
       if (!cards) for (let rowIndex = 0; rowIndex < Math.max(1, rows.length); rowIndex += 16) chunks.push(rows.slice(rowIndex, rowIndex + 16));
       return chunks.map((chunk, chunkIndex) => `<div class="dv-m498 is07-m is07-mod"${chunkIndex ? '' : first}>
-        <div class="dv-m498-top"><span>WBS</span><i class="dv-screw"></i><span>N9013</span></div><div class="wbs-mod-does">IS-07 ${escapeHtml(label)}${chunks.length > 1 ? ` ${chunkIndex + 1}` : ''}</div>
-        <div class="dv-m498-body">${chunk.length ? chunk.join('') : `<div class="dv-empty">${escapeHtml(empty)}</div>`}</div>${cards ? transports : ''}
+        <div class="dv-m498-top"><span>WBS</span><i class="dv-screw"></i><span>N9013</span></div><div class="wbs-mod-does">IS-07 ${escapeMarkup(label)}${chunks.length > 1 ? ` ${chunkIndex + 1}` : ''}</div>
+        <div class="dv-m498-body">${chunk.length ? chunk.join('') : `<div class="dv-empty">${escapeMarkup(empty)}</div>`}</div>${cards ? transports : ''}
         <i class="dv-screw dv-screw-bottom"></i>
       </div>`).join('');
     };
@@ -168,9 +167,9 @@ export class Is07View {
     }
     const node = answer.node ?? {}, mqtt = answer.mqtt ?? {};
     const nodeRows = [
-      row(!!node.mode, node.mode === 'registered' ? 'REG' : node.mode === 'peer-to-peer' ? 'P2P' : 'NODE', escapeHtml(node.mode === 'registered' ? node.registry : `:${node.port}`), '', `IS-04 node ${node.node_id} on ${node.url}`),
+      row(!!node.mode, node.mode === 'registered' ? 'REG' : node.mode === 'peer-to-peer' ? 'P2P' : 'NODE', escapeMarkup(node.mode === 'registered' ? node.registry : `:${node.port}`), '', `IS-04 node ${node.node_id} on ${node.url}`),
       row(answer.subscribers > 0, 'WS', `${answer.subscribers} RX`, '', `${node.ws}: ${answer.subscribers} receiver(s) subscribed`),
-      row(!!mqtt.connected, 'MQTT', escapeHtml(mqtt.broker ?? 'no broker'), '', mqtt.error ?? (mqtt.connected ? `${mqtt.published} published` : 'WBS_IS07_MQTT=host:port or _nmos-mqtt._tcp')),
+      row(!!mqtt.connected, 'MQTT', escapeMarkup(mqtt.broker ?? 'no broker'), '', mqtt.error ?? (mqtt.connected ? `${mqtt.published} published` : 'WBS_IS07_MQTT=host:port or _nmos-mqtt._tcp')),
       row(on.length > 0, `${on.length} ON`, `of ${this.tallies.size} tallies`),
     ];
     // The tallies of each view that are on now, one module for each view.
@@ -179,7 +178,7 @@ export class Is07View {
     // The module's name shows one time, as a green title over its controls, not on each line (user, 2026-12-09: "a
     // Green Title of the module can replace a lot of the repeating text"): "M470R ASSIGNMENT CHAIR · MASTER 1" → title
     // + MASTER 1. A module that continues on the next card has its title again at the top.
-    const head = (name: string) => `<div class="is07-head" title="${escapeHtml(name)}">${escapeHtml(name)}</div>`;
+    const head = (name: string) => `<div class="is07-head" title="${escapeMarkup(name)}">${escapeMarkup(name)}</div>`;
     const titled = (groupTallies: Tally[]): string[][] => {
       const cards: string[][] = [];
       let card: string[] = [], last = '';
@@ -217,13 +216,13 @@ export class Is07View {
       row(isOn(tallyEvent.value), tallyEvent.label, `${new Date(tallyEvent.at * 1000).toLocaleTimeString([], { hour12: false })} ${shown(tallyEvent.value)}`, '', tallyEvent.path));
     const wild = (answer.wild ?? []).map((wildSender: any) => {
       const mine = answer.rx?.sender_id === wildSender.sender_id && answer.rx?.active;
-      const receiveKey = wildSender.transport === 'websocket' ? `<button type="button" class="wbs-key dv-key${mine ? ' dv-on' : ''}" data-is07-rx="${escapeHtml(wildSender.sender_id)}" aria-pressed="${!!mine}" title="Into TALLY IN">RX</button>` : '';
-      return row(isOn(wildSender.value), wildSender.label || wildSender.sender_id, `${escapeHtml(wildSender.transport)} ${shown(wildSender.value)}`, receiveKey, `${wildSender.description ?? ''} · ${wildSender.connection_uri ?? wildSender.topic ?? ''} · from ${wildSender.from}`);
+      const receiveKey = wildSender.transport === 'websocket' ? `<button type="button" class="wbs-key dv-key${mine ? ' dv-on' : ''}" data-is07-rx="${escapeMarkup(wildSender.sender_id)}" aria-pressed="${!!mine}" title="Into TALLY IN">RX</button>` : '';
+      return row(isOn(wildSender.value), wildSender.label || wildSender.sender_id, `${escapeMarkup(wildSender.transport)} ${shown(wildSender.value)}`, receiveKey, `${wildSender.description ?? ''} · ${wildSender.connection_uri ?? wildSender.topic ?? ''} · from ${wildSender.from}`);
     });
     const tallyIn = answer.rx ?? {};
     const tallyInRows = tallyIn.active ? [
       row(isOn(tallyIn.value), tallyIn.label || (answer.wild ?? []).find((wildSender: any) => wildSender.sender_id === tallyIn.sender_id)?.label || 'SOURCE', shown(tallyIn.value)),
-      row(!!tallyIn.connected, tallyIn.connected ? 'CONNECTED' : 'WAITING', escapeHtml(tallyIn.error ?? `${tallyIn.received} heard`), `<button type="button" class="dv-x" data-is07-rx="" aria-label="Let go">×</button>`, tallyIn.connection_uri),
+      row(!!tallyIn.connected, tallyIn.connected ? 'CONNECTED' : 'WAITING', escapeMarkup(tallyIn.error ?? `${tallyIn.received} heard`), `<button type="button" class="dv-x" data-is07-rx="" aria-label="Let go">×</button>`, tallyIn.connection_uri),
     ] : [];
     // The NMOS TOOLKIT key under the node's lines (NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
     // 2026-12-09: "a button on an IS-12 and IS-07 module"). It is mounted again with each draw.
