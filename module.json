@@ -21,7 +21,7 @@
     {
       "model": "N9013",
       "name": "NMOS IS-07 Tallies",
-      "does": "THE TALLIES OF ONE VIEW THAT ARE ON",
+      "does": "THE TALLIES OF ONE BUCKET THAT ARE ON",
       "view": "discovery",
       "archive": null,
       "from": null,
