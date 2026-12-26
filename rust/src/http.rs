@@ -9,10 +9,12 @@
 //! post()) and re-exports serve(); lib.rs calls node::serve().
 
 use serde_json::json;
-use std::io::{Read, Write};
+use std::io::{Read};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::OnceLock;
 use std::time::Duration;
+use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
+use wbs_common::response::Response;
 use wbs_common::guard;
 use wbs_common::request::{self, HeadError};
 
@@ -31,9 +33,8 @@ pub fn serve() -> Option<u16> {
         match TcpListener::bind((ip, node_port)) {
             Ok(listener) => {
                 std::thread::Builder::new().name("is07-node".into()).spawn(move || {
-                    for stream in listener.incoming().flatten() {
-                        std::thread::Builder::new().name("is07-conn".into()).spawn(move || connection(stream)).ok();
-                    }
+                    // each WebSocket subscriber holds a place while it is connected
+                    ConnectionLimit::new("IS-07", MAXIMUM_CONNECTIONS).serve(listener, "is07-conn", connection);
                 }).ok();
                 wbs_log::info("IS-07", &format!("NMOS node on {ip}:{node_port} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WEBSOCKET_PATH})"));
                 std::thread::Builder::new().name("is07-registrar".into()).spawn(registrar).ok();
@@ -115,13 +116,15 @@ fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
             "PUT" | "DELETE" => error(if get(&url).is_some() { 405 } else { 404 }, "method not allowed"),
             _ => error(400, "bad request"),
         };
-        let reason = match status { 200 => "OK", 202 => "Accepted", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found", 405 => "Method Not Allowed", 423 => "Locked", _ => "" };
-        let out = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\nAccess-Control-Allow-Headers: Content-Type, Authorization\r\n{}\r\n",
-            text.len(),
-            if close { "Connection: close\r\n" } else { "" }
-        );
-        if stream.write_all(out.as_bytes()).is_err() || (method != "HEAD" && stream.write_all(text.as_bytes()).is_err()) {
+        let sent = Response::new(status)
+            .header("Content-Type", content_type)
+            .header("Content-Length", text.len())
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE")
+            .header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            .lines(if close { "Connection: close\r\n" } else { "" })
+            .send(&mut stream, if method == "HEAD" { b"" } else { text.as_bytes() });
+        if !sent {
             return;
         }
         if close {
@@ -133,6 +136,7 @@ fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use crate::ids_of;
     use serde_json::Value;
 
