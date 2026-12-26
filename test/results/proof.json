@@ -1,0 +1,124 @@
+{
+ "format": 1,
+ "units": {
+  "api": {
+   "format": 1,
+   "unit": "api",
+   "status": "skipped",
+   "why": "--no-api",
+   "date": "2026-12-26T13:33:04Z",
+   "fingerprint": "4e411589b5b287cf980ccf1e36694bf344e620f5811c3b10b87b1a0fa685349c",
+   "shellCommit": "ec40e7198b19f5bf802d6b33c4d6a165d9fa4ced",
+   "moduleCommit": "0b90ef09bf1e061b7b2b4481255297bdedde65ec",
+   "tools": {
+    "node": "24.11",
+    "chrome": "159",
+    "vite": "8.3.8"
+   },
+   "dependencies": "5ffbc02c9f94"
+  },
+  "checks": {
+   "format": 1,
+   "unit": "checks",
+   "status": "skipped",
+   "why": "none listed",
+   "date": "2026-12-26T13:33:04Z",
+   "fingerprint": "4e411589b5b287cf980ccf1e36694bf344e620f5811c3b10b87b1a0fa685349c",
+   "shellCommit": "ec40e7198b19f5bf802d6b33c4d6a165d9fa4ced",
+   "moduleCommit": "0b90ef09bf1e061b7b2b4481255297bdedde65ec",
+   "tools": {
+    "node": "24.11",
+    "chrome": "159",
+    "vite": "8.3.8"
+   },
+   "dependencies": "5ffbc02c9f94"
+  },
+  "golden": {
+   "format": 1,
+   "unit": "golden",
+   "status": "pass",
+   "why": "1 view(s) as stored",
+   "date": "2026-12-26T13:33:04Z",
+   "fingerprint": "4e411589b5b287cf980ccf1e36694bf344e620f5811c3b10b87b1a0fa685349c",
+   "shellCommit": "ec40e7198b19f5bf802d6b33c4d6a165d9fa4ced",
+   "moduleCommit": "0b90ef09bf1e061b7b2b4481255297bdedde65ec",
+   "tools": {
+    "node": "24.11",
+    "chrome": "159",
+    "vite": "8.3.8"
+   },
+   "dependencies": "5ffbc02c9f94"
+  },
+  "links": {
+   "format": 1,
+   "unit": "links",
+   "status": "pass",
+   "why": "3 pages, 24 links, external skipped",
+   "date": "2026-12-26T13:33:04Z",
+   "fingerprint": "4e411589b5b287cf980ccf1e36694bf344e620f5811c3b10b87b1a0fa685349c",
+   "shellCommit": "ec40e7198b19f5bf802d6b33c4d6a165d9fa4ced",
+   "moduleCommit": "0b90ef09bf1e061b7b2b4481255297bdedde65ec",
+   "tools": {
+    "node": "24.11",
+    "chrome": "159",
+    "vite": "8.3.8"
+   },
+   "dependencies": "5ffbc02c9f94"
+  },
+  "rust": {
+   "format": 1,
+   "unit": "rust",
+   "status": "skipped",
+   "why": "--no-rust",
+   "date": "2026-12-26T13:33:04Z",
+   "fingerprint": "4e411589b5b287cf980ccf1e36694bf344e620f5811c3b10b87b1a0fa685349c",
+   "shellCommit": "ec40e7198b19f5bf802d6b33c4d6a165d9fa4ced",
+   "moduleCommit": "0b90ef09bf1e061b7b2b4481255297bdedde65ec",
+   "tools": {
+    "node": "24.11",
+    "chrome": "159",
+    "vite": "8.3.8"
+   },
+   "dependencies": "5ffbc02c9f94"
+  }
+ },
+ "sets": {
+  "5ffbc02c9f94": [
+   "NMOS-IS-07.WBSps.ca/LICENSE",
+   "NMOS-IS-07.WBSps.ca/NOTICE",
+   "NMOS-IS-07.WBSps.ca/README.md",
+   "NMOS-IS-07.WBSps.ca/TEST.md",
+   "NMOS-IS-07.WBSps.ca/docs/bucket.png",
+   "NMOS-IS-07.WBSps.ca/docs/front-n9013-is-07-pipe.png",
+   "NMOS-IS-07.WBSps.ca/docs/front-n9013-is-07-tally-in.png",
+   "NMOS-IS-07.WBSps.ca/docs/front-n9013-is-07-wild.png",
+   "NMOS-IS-07.WBSps.ca/docs/front-n9013-nmos-is-07-tallies.png",
+   "NMOS-IS-07.WBSps.ca/docs/front.png",
+   "NMOS-IS-07.WBSps.ca/docs/pcb.png",
+   "NMOS-IS-07.WBSps.ca/midi/README.md",
+   "NMOS-IS-07.WBSps.ca/midi/profile.json",
+   "NMOS-IS-07.WBSps.ca/module-interface.json",
+   "NMOS-IS-07.WBSps.ca/module.json",
+   "NMOS-IS-07.WBSps.ca/rust/Cargo.toml",
+   "NMOS-IS-07.WBSps.ca/rust/build.rs",
+   "NMOS-IS-07.WBSps.ca/rust/examples/use_it.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/connection.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/http.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/lib.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/mqtt.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/node.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/parameters.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/plugin.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/receiver.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/registrar.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/signal.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/websocket.rs",
+   "NMOS-IS-07.WBSps.ca/rust/src/wild.rs",
+   "NMOS-IS-07.WBSps.ca/test/golden/discovery-nmos-is-07.json",
+   "NMOS-IS-07.WBSps.ca/test/module-test.json",
+   "NMOS-IS-07.WBSps.ca/test/run.mjs",
+   "NMOS-IS-07.WBSps.ca/web/index.ts",
+   "NMOS-IS-07.WBSps.ca/web/is07.css"
+  ]
+ }
+}
