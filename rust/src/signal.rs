@@ -40,13 +40,15 @@ pub fn run() {
         let mxl = wbs_plugin::services::mxl();
         for id in mxl.flow_ids() {
             let Some(flow) = mxl.flow_info(&id) else { continue };
-            let Some(head) = mxl.write_head(&id) else { continue };
+            // A look only: the signal presence of every flow wants no ring and keeps no writer at work
+            // (Ward-Beck-Audio-Tap#38).
+            let Some(head) = wbs_mxl::facts_only(|| mxl.write_head(&id)) else { continue };
             let sample_count = WINDOW.min(flow.buffer_length);
             if sample_count == 0 {
                 continue;
             }
             let start = (head + flow.buffer_length - sample_count) % flow.buffer_length;
-            if present(&mxl.read_planar(&id, start, sample_count)) {
+            if present(&wbs_mxl::facts_only(|| mxl.read_planar(&id, start, sample_count))) {
                 heard.insert(id.clone(), Instant::now());
             }
             let on = heard.get(&id).is_some_and(|heard_at| heard_at.elapsed() < HOLD);
