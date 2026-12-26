@@ -479,7 +479,8 @@ mod tests {
         let asked = Published { mode: Mode::Asked, entries: ["ASKED TEST".to_string()].into() };
         assert_eq!(count(&asked), paths.len());
         let all = Published { mode: Mode::All, entries: HashSet::new() };
-        assert!(count(&all) > paths.len());
+        // Under `all`, other tests add tallies between two requests: only one list is counted.
+        assert!(read("/x-nmos/node/v1.3/senders", &all).as_array().unwrap().len() > paths.len());
 
         let (source_id, flow_id, sender_id, _) = ids_of("test/asked-off/lamp");
         for path in [format!("/x-nmos/node/v1.3/sources/{source_id}"), format!("/x-nmos/node/v1.3/flows/{flow_id}"),
