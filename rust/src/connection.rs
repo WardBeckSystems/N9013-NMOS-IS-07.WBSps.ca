@@ -37,12 +37,28 @@ struct Endpoint {
     active: Value,
     /// The token of a pending scheduled activation. A newer PATCH or a cancel makes it stale.
     pending: Option<u64>,
+    /// The time of the last activation (0: none yet).
+    activated_at: f64,
 }
 
 /// Gives the table of endpoints by id. Why: the API and the scheduled activations share it.
 fn table() -> &'static Mutex<HashMap<String, Endpoint>> {
     static TABLE: OnceLock<Mutex<HashMap<String, Endpoint>>> = OnceLock::new();
     TABLE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The number of activations so far. Why: the registrar rebuilds the resources when it moves.
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Gives the number of activations so far.
+pub fn revision() -> u64 {
+    REVISION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Gives the time of an endpoint's last activation (0: none). Why: its IS-04 version follows it, so that a registry
+/// takes the new subscription.
+pub fn activated_at(id: &str) -> f64 {
+    table().lock().unwrap().get(id).map(|endpoint| endpoint.activated_at).unwrap_or(0.0)
 }
 
 /// The next token of a scheduled activation. Why: a scheduled thread acts only when its token is still pending.
@@ -128,7 +144,7 @@ fn with<Answer>(id: &str, kind: Kind, source_id: &str, action: impl FnOnce(&mut 
     let endpoint = endpoints.entry(id.to_string()).or_insert_with(|| {
         let staged = initial(kind, source_id);
         let active = resolve(kind, &staged);
-        Endpoint { kind, staged, active, pending: None }
+        Endpoint { kind, staged, active, pending: None, activated_at: 0.0 }
     });
     action(endpoint)
 }
@@ -295,9 +311,11 @@ fn activate(id: &str, endpoint: &mut Endpoint, mode: &str, when: f64) -> Value {
     active["activation"] = activation.clone();
     endpoint.active = active;
     endpoint.pending = None;
+    endpoint.activated_at = wbs_common::now_f64();
     let response = { let mut response = endpoint.staged.clone(); response["activation"] = activation; response };
     endpoint.staged["activation"] = null_activation();
     applied(id, endpoint.kind, &endpoint.active);
+    REVISION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     response
 }
 
@@ -313,7 +331,7 @@ pub fn patch(id: &str, kind: Kind, source_id: &str, body: &Value) -> (u16, Value
     let mut endpoints = table().lock().unwrap();
     let endpoint = endpoints.entry(id.to_string()).or_insert_with(|| {
         let staged = initial(kind, source_id);
-        Endpoint { kind, active: resolve(kind, &staged), staged, pending: None }
+        Endpoint { kind, active: resolve(kind, &staged), staged, pending: None, activated_at: 0.0 }
     });
     if endpoint.pending.is_some() && !cancel {
         return (423, json!({"code": 423, "error": "an activation is pending: cancel it first (activation.mode null)", "debug": null}));

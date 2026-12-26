@@ -5,18 +5,21 @@
 //! The client connects to the broker that WBS_IS07_MQTT=host[:port] names, or to the one heard on Bonjour
 //! (_nmos-mqtt._tcp). It publishes each state RETAINED on x-nmos/events/1.0/{source_id}/{event_type}, so that a
 //! receiver that joins late has it at once. On connect, it publishes connection_status {active: true}. When the Tap
-//! drops off, the broker publishes the Last Will {active: false}. While the client is connected, each tally has an
-//! MQTT sender beside its WebSocket sender.
+//! drops off, the broker publishes the Last Will {active: false}. While the client is connected, each published tally
+//! (published.rs) has an MQTT sender beside its WebSocket sender. A tally that is not published has no retained state:
+//! the client clears it with an empty retained message.
 //!
 //! Why it is a separate file: it is the MQTT transport alone. lib.rs starts run(); node.rs lists the MQTT senders.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::published::Published;
 use crate::Tally;
 
 /// True while the client is connected. Why: node.rs lists the MQTT senders only then.
@@ -153,6 +156,28 @@ fn set_connected(on: bool) {
     }
 }
 
+/// Gives the retained messages (topic, payload) that bring the broker in step with the published set: the state of a
+/// tally newly published, an empty payload (which clears the retained state) of one not published. `told` holds what
+/// the broker was told of each path.
+///
+/// Why: session() calls it on connect, when tallies come and when the published set changes. A tally that was never
+/// published here is cleared too, for the broker may keep its state from an earlier run.
+fn retained_changes(told: &mut HashMap<String, bool>, tallies: &[Tally], published: &Published) -> Vec<(String, String)> {
+    let mut messages = Vec::new();
+    for tally in tallies {
+        let wanted = published.includes(tally);
+        if told.insert(tally.path.clone(), wanted) == Some(wanted) {
+            continue;
+        }
+        if !wanted {
+            messages.push((topic(tally), String::new()));
+        } else if crate::node::sender_on(&tally.ids().0, true) {
+            messages.push((topic(tally), tally.state().to_string()));
+        }
+    }
+    messages
+}
+
 /// Connects to a broker, publishes each state, then each change until the connection drops.
 ///
 /// Why: run() calls it for each connection. It sends PINGREQ to keep the connection open.
@@ -173,10 +198,9 @@ fn session(host: &str, port: u16) -> Result<(), String> {
     stream.set_read_timeout(Some(Duration::from_millis(50))).ok();
     let changes = crate::listen();
     stream.write_all(&publish_packet(&status_topic(), &status_message(true), true)).map_err(|error| error.to_string())?;
-    for tally in crate::all() {
-        stream.write_all(&publish_packet(&topic(&tally), &tally.state().to_string(), true)).map_err(|error| error.to_string())?;
-        PUBLISHED.fetch_add(1, Ordering::Relaxed);
-    }
+    let mut told = HashMap::new();
+    // (the published set's revision, the number of tallies) that the broker was last brought in step with.
+    let mut in_step = None;
     set_connected(true);
     *ERROR.lock().unwrap() = None;
     wbs_log::info("IS-07", &format!("MQTT broker {host}:{port} connected"));
@@ -188,10 +212,18 @@ fn session(host: &str, port: u16) -> Result<(), String> {
             let _ = stream.write_all(&[0xe0, 0]); // DISCONNECT.
             return Ok(());
         }
+        let now = (crate::published::revision(), crate::state().lock().unwrap().tallies.len());
+        if in_step != Some(now) {
+            in_step = Some(now);
+            for (topic, payload) in retained_changes(&mut told, &crate::all(), &crate::published::current()) {
+                stream.write_all(&publish_packet(&topic, &payload, true)).map_err(|error| error.to_string())?;
+                PUBLISHED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         match changes.recv_timeout(Duration::from_millis(500)) {
             Ok((source_id, message)) => {
                 if crate::node::sender_on(&source_id, true) {
-                    if let Some(tally) = crate::find_source(&source_id) {
+                    if let Some(tally) = crate::find_source(&source_id).filter(|tally| crate::published::current().includes(tally)) {
                         stream.write_all(&publish_packet(&topic(&tally), &message, true)).map_err(|error| error.to_string())?;
                         PUBLISHED.fetch_add(1, Ordering::Relaxed);
                     }
@@ -253,6 +285,24 @@ mod tests {
         assert_eq!(connect[0], 0x10);
         assert_eq!(&connect[2..8], b"\x00\x04MQTT");
         assert_eq!(connect[9], 0x26);
+    }
 
+    #[test]
+    fn an_unpublished_tally_is_cleared_and_a_published_one_sent() {
+        use crate::published::Mode;
+        crate::set("test/mqtt/ON", "ON", "MQTT TEST", json!(true), "xtm");
+        crate::set("test/mqtt/OFF", "OFF", "MQTT TEST", json!(true), "xtm");
+        let tallies: Vec<Tally> = crate::all().into_iter().filter(|tally| tally.group == "MQTT TEST").collect();
+        let one = Published { mode: Mode::Asked, entries: ["test/mqtt/ON".to_string()].into() };
+        let mut told = HashMap::new();
+        let first = retained_changes(&mut told, &tallies, &one);
+        assert_eq!(first.len(), 2);
+        assert_eq!(first.iter().filter(|(_, payload)| payload.is_empty()).count(), 1);
+        assert!(retained_changes(&mut told, &tallies, &one).is_empty());
+        let swapped = one.changed(&["test/mqtt/OFF".into()], &["test/mqtt/ON".into()]).unwrap();
+        let second = retained_changes(&mut told, &tallies, &swapped);
+        assert_eq!(second.len(), 2);
+        let on = tallies.iter().find(|tally| tally.path == "test/mqtt/ON").unwrap();
+        assert!(second.contains(&(topic(on), String::new())));
     }
 }

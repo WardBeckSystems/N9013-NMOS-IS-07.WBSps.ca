@@ -9,11 +9,11 @@
 //! http.rs starts registrar() and browse_registries(); node.rs re-exports mdns(), on_air() and status().
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::node::{base, device, flow, host, node, node_id, port, receiver, receiver_id, sender, source, websocket_uri, NODE_TYPE};
+use crate::node::{base, device, flow, host, listed, node, node_id, port, receiver, receiver_id, sender, source, websocket_uri, NODE_TYPE};
 
 /// The Bonjour types of an NMOS (Networked Media Open Specifications) registry (v1.3 and an older name). Why: http.rs browses each one.
 pub(crate) const REGISTRY_TYPES: [&str; 2] = ["_nmos-register._tcp.local.", "_nmos-registration._tcp.local."];
@@ -96,14 +96,52 @@ pub(crate) fn browse_registries(service_type: &'static str) {
     }
 }
 
-/// Gives each resource in registration order: (type, id, version, data).
+/// One resource to register: its type ("node", "sender" …), id, version and body.
+struct Resource {
+    resource_type: &'static str,
+    id: String,
+    version: String,
+    data: Value,
+}
+
+impl Resource {
+    fn new(resource_type: &'static str, data: Value) -> Resource {
+        Resource { resource_type, id: data["id"].as_str().unwrap_or("").to_string(), version: data["version"].as_str().unwrap_or("").to_string(), data }
+    }
+}
+
+/// What the resources are made from. While it stays the same, they stay the same.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Stamp {
+    /// The number of tallies in the store (tallies are only added).
+    tallies: usize,
+    mqtt_connected: bool,
+    mqtt_since: f64,
+    /// The IS-05 activations so far.
+    activations: u64,
+    /// The changes of the published set so far.
+    published: u64,
+}
+
+/// Gives the stamp now.
+fn stamp() -> Stamp {
+    Stamp {
+        tallies: crate::state().lock().unwrap().tallies.len(),
+        mqtt_connected: crate::mqtt::connected(),
+        mqtt_since: crate::mqtt::since(),
+        activations: crate::connection::revision(),
+        published: crate::published::revision(),
+    }
+}
+
+/// Gives each resource in registration order, of the published tallies.
 ///
 /// Why: the registrar sends each resource whose version changed.
-fn resources() -> Vec<(&'static str, String, String, Value)> {
-    let all = crate::all();
+fn resources() -> Vec<Resource> {
+    let all = listed(&crate::published::current());
     let mqtt_connected = crate::mqtt::connected();
     let mut ordered = Vec::new();
-    let mut push = |resource_type: &'static str, data: Value| ordered.push((resource_type, data["id"].as_str().unwrap_or("").to_string(), data["version"].as_str().unwrap_or("").to_string(), data));
+    let mut push = |resource_type: &'static str, data: Value| ordered.push(Resource::new(resource_type, data));
     push("node", node());
     push("device", device(&all, mqtt_connected));
     for tally in &all {
@@ -146,18 +184,164 @@ fn advertise(on: bool) {
     }
 }
 
+/// What a heartbeat found.
+enum Heartbeat {
+    Alive,
+    /// The registry does not know the node any more (404).
+    Forgotten,
+    Failed,
+}
+
+/// What this node has in one registry, and what it wants there.
+struct Registration {
+    /// id → (type, version) of each resource the registry took.
+    sent: HashMap<String, (&'static str, String)>,
+    wanted: Vec<Resource>,
+    /// What `wanted` was made from. None: make it again.
+    stamp: Option<Stamp>,
+    /// `sent` may hold resources that `wanted` does not.
+    remove_old: bool,
+    last_heartbeat: Instant,
+    heartbeat_every: Duration,
+}
+
+impl Registration {
+    fn new(heartbeat_every: Duration) -> Registration {
+        Registration { sent: HashMap::new(), wanted: Vec::new(), stamp: None, remove_old: false, last_heartbeat: Instant::now(), heartbeat_every }
+    }
+
+    /// Forgets what the registry took, so that the next pass registers everything again.
+    fn forget(&mut self) {
+        self.sent.clear();
+        self.stamp = None;
+    }
+
+    /// Sends a heartbeat when one is due. Why: a long registration or removal must not stop them, else the registry
+    /// drops the node before the end.
+    fn heartbeat(&mut self, agent: &ureq::Agent, base: &str, node_id: &str) -> Heartbeat {
+        if self.last_heartbeat.elapsed() < self.heartbeat_every {
+            return Heartbeat::Alive;
+        }
+        self.last_heartbeat = Instant::now();
+        match agent.post(&format!("{base}/health/nodes/{node_id}")).send_bytes(&[]) {
+            Ok(_) => Heartbeat::Alive,
+            Err(ureq::Error::Status(404, _)) => Heartbeat::Forgotten,
+            Err(_) => Heartbeat::Failed,
+        }
+    }
+
+    /// One pass: keeps the registry at `base` in step. False: the registry failed.
+    ///
+    /// `build` runs only when `stamp` moved, so that a pass with nothing new makes nothing.
+    fn pass(&mut self, agent: &ureq::Agent, base: &str, node_id: &str, stamp: Stamp, build: impl FnOnce() -> Vec<Resource>) -> bool {
+        if !self.sent.is_empty() {
+            match self.heartbeat(agent, base, node_id) {
+                Heartbeat::Alive => {}
+                Heartbeat::Forgotten => self.forget(),
+                Heartbeat::Failed => return false,
+            }
+        }
+        if self.stamp != Some(stamp) {
+            self.wanted = build();
+            self.stamp = Some(stamp);
+            self.remove_old = true;
+        }
+        let wanted = std::mem::take(&mut self.wanted);
+        let answered = self.register(agent, base, node_id, &wanted) && (!self.remove_old || self.remove(agent, base, node_id, &wanted));
+        self.wanted = wanted;
+        if !answered {
+            return false;
+        }
+        // The first heartbeat follows the first registration.
+        if !self.sent.is_empty() {
+            match self.heartbeat(agent, base, node_id) {
+                Heartbeat::Alive => {}
+                Heartbeat::Forgotten => self.forget(),
+                Heartbeat::Failed => return false,
+            }
+        }
+        true
+    }
+
+    /// Posts each wanted resource whose version the registry does not have. False: the registry failed.
+    fn register(&mut self, agent: &ureq::Agent, base: &str, node_id: &str, wanted: &[Resource]) -> bool {
+        for resource in wanted {
+            if self.sent.get(&resource.id).is_some_and(|(_, sent_version)| sent_version == &resource.version) {
+                continue;
+            }
+            if wbs_common::is_shutting_down() {
+                return true;
+            }
+            // The node goes first, so there is a node to keep alive as soon as `sent` holds anything.
+            if !self.sent.is_empty() {
+                match self.heartbeat(agent, base, node_id) {
+                    Heartbeat::Alive => {}
+                    Heartbeat::Forgotten => {
+                        self.forget();
+                        return true;
+                    }
+                    Heartbeat::Failed => return false,
+                }
+            }
+            let fresh = resource.resource_type == "node" && self.sent.is_empty();
+            #[allow(clippy::result_large_err)] // ureq's own Error.
+            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": resource.resource_type, "data": resource.data}).to_string());
+            let mut result = post();
+            if fresh && matches!(&result, Ok(response) if response.status() == 200) {
+                let _ = agent.delete(&format!("{base}/resource/nodes/{}", resource.id)).call();
+                result = post();
+            }
+            match result {
+                Ok(_) => {
+                    if fresh {
+                        self.last_heartbeat = Instant::now();
+                    }
+                    self.sent.insert(resource.id.clone(), (resource.resource_type, resource.version.clone()));
+                }
+                Err(error) => {
+                    wbs_log::warn("IS-07", &format!("register {} at {base}: {error}", resource.resource_type));
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Deletes what the registry has and the node no longer wants: receivers and senders first. False: the registry
+    /// failed.
+    fn remove(&mut self, agent: &ureq::Agent, base: &str, node_id: &str, wanted: &[Resource]) -> bool {
+        let order = |resource_type: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|candidate| *candidate == resource_type).unwrap_or(9);
+        let wanted_ids: HashSet<&str> = wanted.iter().map(|resource| resource.id.as_str()).collect();
+        let mut gone: Vec<(String, &'static str)> =
+            self.sent.iter().filter(|(id, _)| !wanted_ids.contains(id.as_str())).map(|(id, (resource_type, _))| (id.clone(), *resource_type)).collect();
+        gone.sort_by_key(|(_, resource_type)| order(resource_type));
+        for (id, resource_type) in gone {
+            match self.heartbeat(agent, base, node_id) {
+                Heartbeat::Alive => {}
+                Heartbeat::Forgotten => {
+                    self.forget();
+                    return true;
+                }
+                Heartbeat::Failed => return false,
+            }
+            let _ = agent.delete(&format!("{base}/resource/{resource_type}s/{id}")).call();
+            self.sent.remove(&id);
+        }
+        self.remove_old = false;
+        true
+    }
+}
+
 /// The registrar thread: registers with the best registry heard, keeps it in step and sends heartbeats. Without a
 /// registry (for 5 seconds), it advertises peer to peer.
 ///
 /// Why: http.rs serve() starts it. At shutdown, it tells the subscribers, leaves the registry and withdraws.
 pub(crate) fn registrar() {
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
-    let mut sent: HashMap<String, (&'static str, String)> = HashMap::new();
+    let mut registration = Registration::new(HEARTBEAT);
     let mut current: Option<String> = None;
     let mut failed: HashMap<String, Instant> = HashMap::new();
-    let mut last_heartbeat = Instant::now() - HEARTBEAT;
     let mut no_registry_since: Option<Instant> = None;
-    let order = |resource_type: &str| ["receiver", "sender", "flow", "source", "device", "node"].iter().position(|candidate| *candidate == resource_type).unwrap_or(9);
     let mut retry_now = false;
     loop {
         if !std::mem::take(&mut retry_now) {
@@ -178,7 +362,7 @@ pub(crate) fn registrar() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
                 wbs_log::info("IS-07", &format!("node left {url}: the profile announces nothing"));
             }
-            sent.clear();
+            registration.forget();
             *REGISTERED.lock().unwrap() = None;
             advertise(false);
             continue;
@@ -192,7 +376,6 @@ pub(crate) fn registrar() {
             heard.sort_by_key(|registry| registry.priority);
             if let Some(registry) = heard.first() {
                 current = Some(registry.url.clone());
-                last_heartbeat = Instant::now() - HEARTBEAT;
             }
         }
         let Some(url) = current.clone() else {
@@ -206,57 +389,7 @@ pub(crate) fn registrar() {
         no_registry_since = None;
         advertise(false);
         let base = format!("{url}/x-nmos/registration/v1.3");
-        let mut ok = true;
-        if !sent.is_empty() && last_heartbeat.elapsed() >= HEARTBEAT {
-            last_heartbeat = Instant::now();
-            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
-                Ok(_) => {}
-                Err(ureq::Error::Status(404, _)) => sent.clear(),
-                Err(_) => ok = false,
-            }
-        }
-        let want = resources();
-        for (resource_type, id, version, data) in want.iter().filter(|_| ok) {
-            if sent.get(id).map(|(_, sent_version)| sent_version == version).unwrap_or(false) {
-                continue;
-            }
-            let fresh = *resource_type == "node" && sent.is_empty();
-            #[allow(clippy::result_large_err)] // ureq's own Error.
-            let post = || agent.post(&format!("{base}/resource")).set("Content-Type", "application/json").send_string(&json!({"type": resource_type, "data": data}).to_string());
-            let mut result = post();
-            if fresh && matches!(&result, Ok(response) if response.status() == 200) {
-                let _ = agent.delete(&format!("{base}/resource/nodes/{id}")).call();
-                result = post();
-            }
-            match result {
-                Ok(_) => {
-                    sent.insert(id.clone(), (*resource_type, version.clone()));
-                }
-                Err(error) => {
-                    wbs_log::warn("IS-07", &format!("register {resource_type} at {url}: {error}"));
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            let mut gone: Vec<(String, &'static str)> =
-                sent.iter().filter(|(id, _)| !want.iter().any(|wanted| &wanted.1 == *id)).map(|(id, (resource_type, _))| (id.clone(), *resource_type)).collect();
-            gone.sort_by_key(|(_, resource_type)| order(resource_type));
-            for (id, resource_type) in gone {
-                let _ = agent.delete(&format!("{base}/resource/{resource_type}s/{id}")).call();
-
-                sent.remove(&id);
-            }
-        }
-        if ok && last_heartbeat.elapsed() >= HEARTBEAT {
-            last_heartbeat = Instant::now();
-            match agent.post(&format!("{base}/health/nodes/{}", node_id())).send_bytes(&[]) {
-                Ok(_) => {}
-                Err(ureq::Error::Status(404, _)) => sent.clear(),
-                Err(_) => ok = false,
-            }
-        }
+        let ok = registration.pass(&agent, &base, &node_id(), stamp(), resources);
         if ok {
             failed.clear();
             if REGISTERED.lock().unwrap().as_deref() != Some(url.as_str()) {
@@ -269,5 +402,59 @@ pub(crate) fn registrar() {
             *REGISTERED.lock().unwrap() = None;
             retry_now = true;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    /// A registry on the loopback address that takes everything, and keeps each request as "METHOD url".
+    fn fake_registry() -> (String, Arc<Mutex<Vec<String>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                seen.lock().unwrap().push(format!("{} {}", request.method(), request.url()));
+                // Each answer takes a moment, as a registry's does.
+                std::thread::sleep(Duration::from_millis(1));
+                let _ = request.respond(tiny_http::Response::empty(201));
+            }
+        });
+        (base, requests)
+    }
+
+    fn made(count: usize) -> Vec<Resource> {
+        let mut all = vec![Resource::new("node", json!({"id": "node", "version": "1:0"}))];
+        all.extend((0..count).map(|number| Resource::new("sender", json!({"id": format!("sender-{number}"), "version": "1:0"}))));
+        all
+    }
+
+    #[test]
+    fn heartbeats_go_on_during_a_long_registration_and_an_idle_pass_builds_nothing() {
+        let (base, requests) = fake_registry();
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(3)).build();
+        let every = Duration::from_millis(20);
+        let mut registration = Registration::new(every);
+        let first = Stamp { tallies: 300, mqtt_connected: false, mqtt_since: 0.0, activations: 0, published: 0 };
+        assert!(registration.pass(&agent, &base, "node", first, || made(300)));
+        let log = std::mem::take(&mut *requests.lock().unwrap());
+        assert_eq!(log.iter().filter(|line| *line == "POST /resource").count(), 301);
+        // Heartbeats come between the registrations, never a long run without one.
+        let longest_run = log.split(|line| line.starts_with("POST /health")).map(<[String]>::len).max().unwrap();
+        assert!(log.iter().filter(|line| line.starts_with("POST /health")).count() > 3 && longest_run < 100, "longest run {longest_run}");
+
+        assert!(registration.pass(&agent, &base, "node", first, || panic!("an idle pass builds nothing")));
+        assert!(requests.lock().unwrap().iter().all(|line| line.starts_with("POST /health")));
+        requests.lock().unwrap().clear();
+
+        // One resource removed: one DELETE, and nothing posted.
+        let next = Stamp { published: 1, ..first };
+        assert!(registration.pass(&agent, &base, "node", next, || made(299)));
+        let log: Vec<String> = requests.lock().unwrap().iter().filter(|line| !line.starts_with("POST /health")).cloned().collect();
+        assert_eq!(log, ["DELETE /resource/senders/sender-299"]);
     }
 }

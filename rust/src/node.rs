@@ -7,6 +7,9 @@
 //! application/json, its event_type) + one WebSocket sender (and one MQTT (Message Queuing Telemetry Transport) sender
 //! while a broker is connected). TALLY IN is the node's one IS-07 receiver.
 //!
+//! Only the published tallies (published.rs) are listed and have senders. The WebSocket and the Events API (Application
+//! Programming Interface) answer for any tally's source id, so that a receiver connected before keeps working.
+//!
 //! Why it is a separate file: this file makes the node's resources and answers its requests. Other files:
 //! - http.rs: the HTTP (Hypertext Transfer Protocol) 1.1 listener (serve()), which calls get(), patch() and post().
 //! - registrar.rs: the registration with a registry, or the advertisement peer to peer.
@@ -14,11 +17,12 @@
 //! This file re-exports serve(), mdns(), on_air() and status(), so that the other files use them as node::….
 
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use crate::published::Published;
 use crate::{version, Tally};
 
 pub use crate::http::serve;
@@ -83,6 +87,52 @@ fn enabled(sender: &str) -> bool {
     !disabled().lock().unwrap().contains(sender)
 }
 
+/// What one of a tally's four ids names.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Slot {
+    Source,
+    Flow,
+    WebSocketSender,
+    MqttSender,
+}
+
+/// Every id of every tally, with its path. Why: a request for one id must not copy the whole store.
+#[derive(Default)]
+struct Index {
+    paths: HashSet<String>,
+    ids: HashMap<String, (String, Slot)>,
+}
+
+/// Gives the tally that an id names, and what the id names.
+///
+/// Why: the one-id routes of IS-04, IS-05 and the Events API. The index takes in the new paths when the store grew
+/// (tallies are never removed).
+fn find(id: &str) -> Option<(Tally, Slot)> {
+    static INDEX: OnceLock<Mutex<Index>> = OnceLock::new();
+    let mut index = INDEX.get_or_init(Default::default).lock().unwrap();
+    let store = crate::state().lock().unwrap();
+    if store.tallies.len() != index.paths.len() {
+        for path in store.tallies.keys() {
+            if !index.paths.insert(path.clone()) {
+                continue;
+            }
+            let (source_id, flow_id, websocket_sender, mqtt_sender) = crate::ids_of(path);
+            for (new_id, slot) in [(source_id, Slot::Source), (flow_id, Slot::Flow), (websocket_sender, Slot::WebSocketSender), (mqtt_sender, Slot::MqttSender)] {
+                index.ids.insert(new_id, (path.clone(), slot));
+            }
+        }
+    }
+    let (path, slot) = index.ids.get(id)?;
+    Some((store.tallies.get(path)?.clone(), *slot))
+}
+
+/// Gives the published tallies. Why: every listing and the registrar show these and no other.
+pub(crate) fn listed(published: &Published) -> Vec<Tally> {
+    let mut all = crate::all();
+    all.retain(|tally| published.includes(tally));
+    all
+}
+
 /// Tells if this source's state goes out on WebSocket (mqtt false) or on MQTT (its sender is on).
 ///
 /// Why: websocket.rs and mqtt.rs send a state only when its sender is on.
@@ -137,7 +187,7 @@ fn senders_of(tally: &Tally, mqtt: bool) -> Vec<String> {
 /// Gives the IS-04 device resource with each sender and its controls. Why: /devices and the registrar give it.
 pub(crate) fn device(all: &[Tally], mqtt: bool) -> Value {
     json!({
-        "id": device_id(), "version": version(crate::resources_at().max(started()).max(crate::mqtt::since())), "label": "Tallies",
+        "id": device_id(), "version": version(crate::resources_at().max(started()).max(crate::mqtt::since()).max(crate::published::since())), "label": "Tallies",
         "description": "Every lamp and key of the Ward-Beck console (IS-07)", "tags": {}, "type": "urn:x-nmos:device:generic",
         "node_id": node_id(), "senders": all.iter().flat_map(|tally| senders_of(tally, mqtt)).collect::<Vec<_>>(), "receivers": [receiver_id()],
         "controls": [
@@ -176,7 +226,7 @@ pub(crate) fn sender(tally: &Tally, mqtt: bool) -> Value {
     let (_, flow_id, websocket_sender, mqtt_sender) = tally.ids();
     let id = if mqtt { mqtt_sender } else { websocket_sender };
     json!({
-        "id": id, "version": version(tally.born.max(if mqtt { crate::mqtt::since() } else { 0.0 })), "label": tally.label, "description": description(tally),
+        "id": id, "version": version(tally.born.max(if mqtt { crate::mqtt::since() } else { 0.0 }).max(crate::connection::activated_at(&id))), "label": tally.label, "description": description(tally),
         "tags": {}, "flow_id": flow_id, "device_id": device_id(), "manifest_href": null,
         "transport": if mqtt { "urn:x-nmos:transport:mqtt" } else { "urn:x-nmos:transport:websocket" },
         "interface_bindings": bindings(),
@@ -205,22 +255,20 @@ pub fn rest_url(source_id: &str) -> String {
 /// Gives the IS-05 endpoint of a sender or receiver id: (kind, its source).
 ///
 /// Why: the IS-05 routes and the bulk POST find the endpoint by id.
-pub fn endpoint_of(id: &str) -> Option<(crate::connection::Kind, String)> {
+fn endpoint_of(id: &str, published: &Published) -> Option<(crate::connection::Kind, String)> {
     use crate::connection::Kind;
     if id == receiver_id() {
         return Some((Kind::Receiver, String::new()));
     }
-    let mqtt_connected = crate::mqtt::connected();
-    crate::all().iter().find_map(|tally| {
-        let (source_id, _, websocket_sender, mqtt_sender) = tally.ids();
-        if websocket_sender == id {
-            Some((Kind::WebSocket, source_id))
-        } else if mqtt_connected && mqtt_sender == id {
-            Some((Kind::Mqtt, source_id))
-        } else {
-            None
-        }
-    })
+    let (tally, slot) = find(id)?;
+    if !published.includes(&tally) {
+        return None;
+    }
+    match slot {
+        Slot::WebSocketSender => Some((Kind::WebSocket, tally.ids().0)),
+        Slot::MqttSender if crate::mqtt::connected() => Some((Kind::Mqtt, tally.ids().0)),
+        _ => None,
+    }
 }
 
 /// An HTTP (Hypertext Transfer Protocol) answer: (status, content type, body). Why: get(), patch() and post() give it to http.rs.
@@ -238,20 +286,22 @@ fn list(sub_paths: &[&str]) -> Option<Answer> {
 
 /// Answers a GET of the node's APIs (None: 404). Why: http.rs calls it for GET and HEAD.
 pub fn get(path: &str) -> Option<Answer> {
+    get_published(path, &crate::published::current())
+}
+
+/// `get`, with the published set given. Why: a test gives its own set.
+fn get_published(path: &str, published: &Published) -> Option<Answer> {
     let clean_path = path.split('?').next().unwrap_or("").trim_end_matches('/');
-    let all = crate::all();
     let mqtt_connected = crate::mqtt::connected();
+    // Only the routes that list copy the store.
+    let all = || listed(published);
     let by = |kind: &str, id: &str| -> Option<(Tally, bool)> {
-        all.iter().find_map(|tally| {
-            let (source_id, flow_id, websocket_sender, mqtt_sender) = tally.ids();
-            match kind {
-                "sources" if source_id == id => Some((tally.clone(), false)),
-                "flows" if flow_id == id => Some((tally.clone(), false)),
-                "senders" if websocket_sender == id => Some((tally.clone(), false)),
-                "senders" if mqtt_connected && mqtt_sender == id => Some((tally.clone(), true)),
-                _ => None,
-            }
-        })
+        let (tally, slot) = find(id).filter(|(tally, _)| published.includes(tally))?;
+        match (kind, slot) {
+            ("sources", Slot::Source) | ("flows", Slot::Flow) | ("senders", Slot::WebSocketSender) => Some((tally, false)),
+            ("senders", Slot::MqttSender) if mqtt_connected => Some((tally, true)),
+            _ => None,
+        }
     };
     match clean_path {
         "" => list(&["x-nmos"]),
@@ -259,10 +309,10 @@ pub fn get(path: &str) -> Option<Answer> {
         "/x-nmos/node" => list(&["v1.3"]),
         "/x-nmos/node/v1.3" => list(&["self", "sources", "flows", "devices", "senders", "receivers"]),
         "/x-nmos/node/v1.3/self" => ok(node()),
-        "/x-nmos/node/v1.3/devices" => ok(json!([device(&all, mqtt_connected)])),
-        "/x-nmos/node/v1.3/sources" => ok(json!(all.iter().map(source).collect::<Vec<_>>())),
-        "/x-nmos/node/v1.3/flows" => ok(json!(all.iter().map(flow).collect::<Vec<_>>())),
-        "/x-nmos/node/v1.3/senders" => ok(json!(all.iter().flat_map(|tally| {
+        "/x-nmos/node/v1.3/devices" => ok(json!([device(&all(), mqtt_connected)])),
+        "/x-nmos/node/v1.3/sources" => ok(json!(all().iter().map(source).collect::<Vec<_>>())),
+        "/x-nmos/node/v1.3/flows" => ok(json!(all().iter().map(flow).collect::<Vec<_>>())),
+        "/x-nmos/node/v1.3/senders" => ok(json!(all().iter().flat_map(|tally| {
             let mut senders = vec![sender(tally, false)];
             if mqtt_connected { senders.push(sender(tally, true)); }
             senders
@@ -273,16 +323,16 @@ pub fn get(path: &str) -> Option<Answer> {
         "/x-nmos/connection/v1.1/bulk" => list(&["senders", "receivers"]),
         "/x-nmos/connection/v1.1/bulk/senders" | "/x-nmos/connection/v1.1/bulk/receivers" => answer(405, json!({"code": 405, "error": "POST only", "debug": null})),
         "/x-nmos/connection/v1.1/single" => list(&["senders", "receivers"]),
-        "/x-nmos/connection/v1.1/single/senders" => ok(json!(all.iter().flat_map(|tally| senders_of(tally, mqtt_connected)).map(|sender_id| format!("{sender_id}/")).collect::<Vec<_>>())),
+        "/x-nmos/connection/v1.1/single/senders" => ok(json!(all().iter().flat_map(|tally| senders_of(tally, mqtt_connected)).map(|sender_id| format!("{sender_id}/")).collect::<Vec<_>>())),
         "/x-nmos/connection/v1.1/single/receivers" => ok(json!([format!("{}/", receiver_id())])),
         "/x-nmos/events" => list(&["v1.0"]),
         "/x-nmos/events/v1.0" => list(&["sources"]),
-        "/x-nmos/events/v1.0/sources" => ok(json!(all.iter().map(|tally| format!("{}/", tally.ids().0)).collect::<Vec<_>>())),
+        "/x-nmos/events/v1.0/sources" => ok(json!(all().iter().map(|tally| format!("{}/", tally.ids().0)).collect::<Vec<_>>())),
         _ => {
             if let Some(rest) = clean_path.strip_prefix("/x-nmos/node/v1.3/") {
                 let (kind, id) = rest.split_once('/')?;
                 return match kind {
-                    "devices" if id == device_id() => ok(device(&all, mqtt_connected)),
+                    "devices" if id == device_id() => ok(device(&all(), mqtt_connected)),
                     "receivers" if id == receiver_id() => ok(receiver()),
                     "sources" => by(kind, id).map(|(tally, _)| source(&tally)).and_then(ok),
                     "flows" => by(kind, id).map(|(tally, _)| flow(&tally)).and_then(ok),
@@ -292,7 +342,8 @@ pub fn get(path: &str) -> Option<Answer> {
             }
             if let Some(rest) = clean_path.strip_prefix("/x-nmos/events/v1.0/sources/") {
                 let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
-                let tally = by("sources", id)?.0;
+                // Any tally, published or not: a receiver connected before reads it still.
+                let tally = find(id).filter(|(_, slot)| *slot == Slot::Source)?.0;
                 return match what {
                     "" => list(&["state", "type"]),
                     "type" => ok(tally.type_json()),
@@ -306,7 +357,7 @@ pub fn get(path: &str) -> Option<Answer> {
                 ("senders", clean_path.strip_prefix("/x-nmos/connection/v1.1/single/senders/")?)
             };
             let (id, what) = rest.split_once('/').unwrap_or((rest, ""));
-            let (kind, source_id) = endpoint_of(id)?;
+            let (kind, source_id) = endpoint_of(id, published)?;
             if (kind_path == "receivers") != (kind == crate::connection::Kind::Receiver) {
                 return None;
             }
@@ -336,7 +387,7 @@ pub fn patch(path: &str, body: &str) -> Option<Answer> {
     let clean_path = path.split('?').next().unwrap_or("").trim_end_matches('/');
     let rest = clean_path.strip_prefix("/x-nmos/connection/v1.1/single/receivers/").or_else(|| clean_path.strip_prefix("/x-nmos/connection/v1.1/single/senders/"))?;
     let id = rest.strip_suffix("/staged")?;
-    let (kind, source_id) = endpoint_of(id)?;
+    let (kind, source_id) = endpoint_of(id, &crate::published::current())?;
     if clean_path.contains("/receivers/") != (kind == crate::connection::Kind::Receiver) {
         return None;
     }
@@ -357,7 +408,8 @@ pub fn post(path: &str, body: &str) -> Option<Answer> {
         _ => return None,
     };
     let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let look = |id: &str| endpoint_of(id).filter(|(kind, _)| (*kind == crate::connection::Kind::Receiver) == receivers);
+    let published = crate::published::current();
+    let look = |id: &str| endpoint_of(id, &published).filter(|(kind, _)| (*kind == crate::connection::Kind::Receiver) == receivers);
     match crate::connection::bulk(&request, &look) {
         Ok(reply) => answer(200, reply),
         Err(error) => answer(400, json!({"code": 400, "error": error, "debug": null})),
@@ -402,6 +454,61 @@ mod tests {
         assert!(!sender_on(&source_id, false));
         patch(&format!("/x-nmos/connection/v1.1/single/senders/{sender_id}/staged"), r#"{"master_enable": true, "activation": {"mode": "activate_immediate"}}"#).unwrap();
         assert!(sender_on(&source_id, false));
+    }
 
+    /// Gives the JSON (JavaScript Object Notation) of a GET with a published set.
+    fn read(path: &str, published: &Published) -> Value {
+        serde_json::from_str(&get_published(path, published).unwrap_or_else(|| panic!("404: {path}")).2).unwrap()
+    }
+
+    #[test]
+    fn only_the_published_tallies_are_listed_and_the_ids_stay() {
+        use crate::published::Mode;
+        let paths: Vec<String> = (0..5).map(|number| format!("test/asked/{number}")).collect();
+        for path in &paths {
+            crate::set(path, path, "ASKED TEST", json!(false), "xtm");
+        }
+        crate::set("test/asked-off/lamp", "OFF", "ASKED TEST OFF", json!(false), "xtm");
+        let count = |published: &Published| {
+            let lengths = ["/x-nmos/node/v1.3/sources", "/x-nmos/node/v1.3/flows", "/x-nmos/node/v1.3/senders", "/x-nmos/connection/v1.1/single/senders", "/x-nmos/events/v1.0/sources"]
+                .map(|path| read(path, published).as_array().unwrap().len());
+            assert_eq!(read("/x-nmos/node/v1.3/devices", published)[0]["senders"].as_array().unwrap().len(), lengths[2]);
+            assert!(lengths.iter().all(|length| *length == lengths[0]), "{lengths:?}");
+            lengths[0]
+        };
+        let asked = Published { mode: Mode::Asked, entries: ["ASKED TEST".to_string()].into() };
+        assert_eq!(count(&asked), paths.len());
+        let all = Published { mode: Mode::All, entries: HashSet::new() };
+        // Under `all`, other tests add tallies between two requests: only one list is counted.
+        assert!(read("/x-nmos/node/v1.3/senders", &all).as_array().unwrap().len() > paths.len());
+
+        let (source_id, flow_id, sender_id, _) = ids_of("test/asked-off/lamp");
+        for path in [format!("/x-nmos/node/v1.3/sources/{source_id}"), format!("/x-nmos/node/v1.3/flows/{flow_id}"),
+                     format!("/x-nmos/node/v1.3/senders/{sender_id}"), format!("/x-nmos/connection/v1.1/single/senders/{sender_id}/active")] {
+            assert!(get_published(&path, &asked).is_none(), "{path}");
+            assert!(get_published(&path, &all).is_some(), "{path}");
+        }
+        assert!(endpoint_of(&sender_id, &asked).is_none());
+        // The state and the type answer for any tally.
+        assert_eq!(read(&format!("/x-nmos/events/v1.0/sources/{source_id}/state"), &asked)["payload"]["value"], false);
+        assert_eq!(read(&format!("/x-nmos/events/v1.0/sources/{source_id}/type"), &asked)["type"], "boolean");
+
+        let one_more = asked.changed(&["test/asked-off/lamp".into()], &[]).unwrap();
+        assert_eq!(count(&one_more), paths.len() + 1);
+        assert_eq!(read(&format!("/x-nmos/node/v1.3/senders/{sender_id}"), &one_more)["id"], sender_id.as_str());
+        let again = one_more.changed(&[], &["test/asked-off/lamp".into()]).unwrap();
+        assert_eq!(count(&again), paths.len());
+        assert_eq!(read(&format!("/x-nmos/node/v1.3/senders/{sender_id}"), &one_more)["id"], sender_id.as_str());
+    }
+
+    #[test]
+    fn an_activation_raises_the_sender_version() {
+        crate::set("test/node/VERSION", "VERSION", "TEST", json!(false), "xtm");
+        let sender_id = ids_of("test/node/VERSION").2;
+        let version_now = || serde_json::from_str::<Value>(&get(&format!("/x-nmos/node/v1.3/senders/{sender_id}")).unwrap().2).unwrap()["version"].as_str().unwrap().to_string();
+        let before = version_now();
+        std::thread::sleep(Duration::from_millis(5));
+        patch(&format!("/x-nmos/connection/v1.1/single/senders/{sender_id}/staged"), r#"{"activation": {"mode": "activate_immediate"}}"#).unwrap();
+        assert_ne!(version_now(), before);
     }
 }

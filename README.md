@@ -22,7 +22,8 @@ NMOS → NMOS IS-07. It sends every channel-on lamp, lit lamp and selection key 
 | **SIG** on every MXL flow, from the TAP itself | true while any channel peaks over −50 dBFS (1 s hold) |
 | **every parameter** of the Tap's registry (`/api/params`, from the TAP itself, no page needed) | its value, typed: `faders/3/level` a `number` (/type: min, max, step in hundredths, unit `dB`), a bool `boolean`, an enum `string/enum/<name>` with its values, text `string`; a tally from the start, with the empty value of its type (false, 0, "") until its device answers |
 
-Each tally is one IS-07 event source, flow and sender on this module's own NMOS node:
+Each published tally is one IS-07 event source, flow and sender on this module's own NMOS node (which tallies are
+published: [Which tallies are published](#which-tallies-are-published)):
 
 | :9013 (`WBS_IS07_PORT`) | |
 |---|---|
@@ -37,6 +38,31 @@ Registered with an NMOS registry when one is heard (`_nmos-register._tcp`), else
 AMWA nmos-testing (in a network namespace of its own, so that no other node on the LAN answers its registry): IS-04-01
 47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing. Under `WBS_DRY_RUN`, or when the install profile announces
 nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).
+
+## Which tallies are published
+
+| `WBS_IS07_PUBLISH` | The NMOS node lists |
+|---|---|
+| `all` (the default) | every tally |
+| `asked` | only the switched-on groups and paths |
+
+Under `asked`, the groups `TALLY`, `SIG`, `NDI` and `VISION MIXER` are on until somebody changes the set. An entry is a
+group or one exact path. Switch entries on the face (the IS-07 PUBLISH module), or:
+
+```sh
+curl -s localhost:8467/api/is07 -d '{"publish": ["COMS", "faders/3/level"], "unpublish": ["NDI"]}'
+```
+
+The set is saved in `is07-published.json`, beside `tap.json`. A tally that its group publishes stays published until
+the group is off.
+
+Every tally stays in the store, on `/api/is07`, for SNMP and for the faces, and it comes back with the same ids. A
+tally that is not published:
+
+- has no source, flow or sender in IS-04, IS-05, the Events API's list, the registry or MQTT (its retained MQTT state
+  is cleared). A controller cannot ask for it over NMOS: switch it on in the Tap.
+- still answers a WebSocket subscription and `/x-nmos/events/v1.0/sources/{id}/state` and `/type`, so a receiver
+  connected before keeps working. An MQTT receiver gets nothing.
 
 ## Front
 
@@ -116,6 +142,7 @@ Each module has N9013 at the top right. The name at its foot tells them apart.
 | IS-07 PIPE | The last 8 changes | The newest first, with its time and value |
 | IS-07 WILD | RX | Takes the sender of that line into TALLY IN. Push it again to let go |
 | IS-07 TALLY IN | × | Lets the sender go |
+| IS-07 PUBLISH (only with `WBS_IS07_PUBLISH=asked`) | ON / OFF, ›, ‹ | Switches a group or one tally into the node's senders; › opens a group; the last line turns the pages |
 
 Without the Tap, IS-07 NODE shows **NO TAP**.
 
@@ -211,7 +238,7 @@ Crate [`wbs-is07`](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/
 |---|---|---|
 | `class Is07View` | [web/index.ts](web/index.ts) | The IS-07 view: NODE, one module for each view, PIPE, WILD and TALLY IN. |
 
-`data-*` handles (the code looks for them): `data-is07-rx`, `data-nmos-kit`.
+`data-*` handles (the code looks for them): `data-is07-group`, `data-is07-page`, `data-is07-publish`, `data-is07-rx`, `data-nmos-kit`.
 
 `data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-is07-skip`, `data-rack-break`, `data-rack-group`.
 <!-- /made:hooks -->

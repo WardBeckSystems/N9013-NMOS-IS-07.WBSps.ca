@@ -9,6 +9,7 @@
 
 use serde_json::{json, Value};
 use std::io::ErrorKind;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -185,6 +186,59 @@ pub(crate) fn get_json(http_agent: &ureq::Agent, url: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// The most bytes each_listed() reads of one NMOS listing: a node with 64,000 senders lists about 26 MB.
+const LISTING_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// Reads one JSON (JavaScript Object Notation) array from a URL, and gives each of its items to `take` as it comes,
+/// until `take` says Break. False: no answer, not an array, or over LISTING_LIMIT (the items before that were given).
+///
+/// Why: a listing of a big node is many megabytes (Ward-Beck-Audio-Tap#113). Only one item is in memory at a time, so
+/// the caller keeps only the small structure it needs.
+pub(crate) fn each_listed(http_agent: &ureq::Agent, url: &str, take: impl FnMut(Value) -> ControlFlow<()>) -> bool {
+    use std::io::Read;
+    let Ok(response) = http_agent.get(url).call() else { return false };
+    each_item(std::io::BufReader::new(response.into_reader().take(LISTING_LIMIT)), take).is_some()
+}
+
+/// each_listed() on any reader. None: it is not a whole array.
+fn each_item(reader: impl std::io::BufRead, mut take: impl FnMut(Value) -> ControlFlow<()>) -> Option<()> {
+    let mut bytes = reader.bytes().map_while(Result::ok);
+    if bytes.find(|byte| !byte.is_ascii_whitespace())? != b'[' {
+        return None;
+    }
+    let mut item = Vec::new();
+    let (mut depth, mut in_text, mut escaped) = (0usize, false, false);
+    for byte in bytes {
+        if in_text {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_text = false,
+                _ => {}
+            }
+        } else {
+            match byte {
+                b'"' => in_text = true,
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' if depth > 0 => depth -= 1,
+                b',' | b']' if depth == 0 => {
+                    if !item.iter().all(u8::is_ascii_whitespace) && take(serde_json::from_slice(&item).ok()?).is_break() {
+                        return Some(());
+                    }
+                    if byte == b']' {
+                        return Some(());
+                    }
+                    item.clear();
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        item.push(byte);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,5 +253,28 @@ mod tests {
         assert!(pick(&json!({"sender_id": "nope", "connection_uri": "ws://x/"})).is_err());
         pick(&Value::Null).unwrap();
         assert_eq!(status()["active"], false);
+    }
+
+    #[test]
+    fn an_array_is_read_item_by_item() {
+        let read = |text: &str| {
+            let mut items = Vec::new();
+            let whole = each_item(text.as_bytes(), |item| {
+                items.push(item);
+                ControlFlow::Continue(())
+            });
+            (whole.is_some(), items)
+        };
+        assert_eq!(read(" [] "), (true, vec![]));
+        assert_eq!(read(r#"[{"label": "a ] , \" }"}, [1, 2] ,3]"#), (true, vec![json!({"label": "a ] , \" }"}), json!([1, 2]), json!(3)]));
+        assert_eq!(read(r#"[{"a": 1}, {"a""#), (false, vec![json!({"a": 1})]));
+        assert!(!read(r#"{"a": 1}"#).0);
+        let mut taken = 0;
+        assert!(each_item("[1,2,3".as_bytes(), |_| {
+            taken += 1;
+            ControlFlow::Break(())
+        })
+        .is_some());
+        assert_eq!(taken, 1);
     }
 }
