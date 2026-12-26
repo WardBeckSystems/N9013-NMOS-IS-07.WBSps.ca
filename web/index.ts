@@ -18,6 +18,8 @@
  * - PIPE: the latest IS-07 state messages, the newest at the top.
  * - WILD: the IS-07 senders of other nodes (WebSocket, MQTT) with their state. The `RX` key takes one into TALLY IN.
  * - TALLY IN: the node's receiver: what it hears, lit while true.
+ * - PUBLISH (only with `WBS_IS07_PUBLISH=asked`): every tally, by group and page by page. Its `ON` / `OFF` keys switch
+ *   a group, or one tally, into the node's NMOS (Networked Media Open Specifications) resources.
  *
  * The view polls GET /api/is07?since=rev only while it shows (page by page while the Tap says `more`). The tallies
  * are the Tap's own (its parameters, its signal tallies); the page does not post its lamps (XTM (Ward-Beck XTM console)
@@ -40,6 +42,9 @@ const POLL_MILLISECONDS = 1000;
 /** One tally as GET /api/is07 gives it. Why: the view keeps each tally by its path between polls. */
 interface Tally { path: string; label: string; group: string; value: unknown; type: string; from: string; at: number; rev: number; source_id: string; sender_id: string }
 
+/** The most lines of one page of PUBLISH. Why: with its own two lines, one page fills one module. */
+const PICK_LINES = 14;
+
 /** Tells if a value is "on": true, a number other than 0, or a text that is not empty. Why: only "on" tallies show. */
 const isOn = (value: unknown) => value === true || (typeof value === 'number' && value !== 0) || (typeof value === 'string' && value !== '');
 /** Gives a value as text (nothing for a boolean, 2 decimals for a number). Why: the lamp shows a boolean. */
@@ -55,6 +60,10 @@ export class Is07View {
   private rev = 0;
   private answer: any = null;
   private key = '';
+  /** The group that PUBLISH shows the tallies of ('' : the list of groups). */
+  private pickGroup = '';
+  /** The page of PUBLISH. */
+  private pickPage = 0;
 
   /** Keeps the host element. Why: build() draws the view into it. */
   constructor(private element: HTMLElement) {}
@@ -95,8 +104,21 @@ export class Is07View {
     this.poll();
   }
 
-  /** Handles the `RX` key (take a WILD sender into TALLY IN, or let it go) and ×. Why: one listener serves each new draw. */
+  /** Handles the `RX` key (take a WILD sender into TALLY IN, or let it go), ×, and the keys of PUBLISH. Why: one listener serves each new draw. */
   private click(event: Event): void {
+    const pick = (event.target as HTMLElement).closest<HTMLElement>('[data-is07-publish], [data-is07-group], [data-is07-page]');
+    if (pick) {
+      const { is07Publish: entry, is07Group: group, is07Page: page } = pick.dataset;
+      if (entry !== undefined) {
+        const on = pick.getAttribute('aria-pressed') === 'true';
+        void this.post(on ? { unpublish: [entry] } : { publish: [entry] });
+        return;
+      }
+      if (group !== undefined) { this.pickGroup = group; this.pickPage = 0; }
+      else this.pickPage = Number(page);
+      this.draw();
+      return;
+    }
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-is07-rx]');
     if (!button) return;
     const id = button.dataset.is07Rx!;
@@ -141,7 +163,7 @@ export class Is07View {
   private draw(): void {
     const answer = this.answer;
     const on = [...this.tallies.values()].filter((tally) => isOn(tally.value));
-    const key = JSON.stringify([answer ? [answer.node, answer.mqtt, answer.subscribers, answer.rev, answer.wild, answer.rx, answer.events?.[0]?.at] : null, on.length]);
+    const key = JSON.stringify([answer ? [answer.node, answer.mqtt, answer.subscribers, answer.rev, answer.wild, answer.rx, answer.events?.[0]?.at, answer.publish] : null, on.length, this.pickGroup, this.pickPage]);
     if (answer && key === this.key) return;
     this.key = key;
     // A line of the IS-07's scribble card. Its square key is green while true ("if it glows it goes").
@@ -224,10 +246,41 @@ export class Is07View {
       row(isOn(tallyIn.value), tallyIn.label || (answer.wild ?? []).find((wildSender: any) => wildSender.sender_id === tallyIn.sender_id)?.label || 'SOURCE', shown(tallyIn.value)),
       row(!!tallyIn.connected, tallyIn.connected ? 'CONNECTED' : 'WAITING', escapeMarkup(tallyIn.error ?? `${tallyIn.received} heard`), `<button type="button" class="dv-x" data-is07-rx="" aria-label="Let go">×</button>`, tallyIn.connection_uri),
     ] : [];
+    // PUBLISH: only when the node lists what is asked for. Each group, then the tallies of one group, page by page.
+    const publishRows: string[] = [];
+    if (answer.publish?.mode === 'asked') {
+      const entries = new Set<string>(answer.publish.entries);
+      const all = [...this.tallies.values()];
+      const switchKey = (entry: string, pressed: boolean, locked = false) =>
+        `<button type="button" class="wbs-key dv-key${pressed ? ' dv-on' : ''}" data-is07-publish="${escapeMarkup(entry)}" aria-pressed="${pressed}"${locked ? ' disabled title="On with its group"' : ''}>${pressed ? 'ON' : 'OFF'}</button>`;
+      const lines: (() => string)[] = [];
+      if (this.pickGroup) {
+        const group = this.pickGroup, groupOn = entries.has(group);
+        publishRows.push(row(groupOn, group, '', `<button type="button" class="wbs-key dv-key" data-is07-group="" aria-label="All groups">‹</button>${switchKey(group, groupOn)}`));
+        for (const tally of all.filter((candidate) => candidate.group === group).sort((first, second) => first.path.localeCompare(second.path))) {
+          const listed = groupOn || entries.has(tally.path);
+          lines.push(() => row(listed, tally.label, '', switchKey(tally.path, listed, groupOn), tally.path));
+        }
+      } else {
+        publishRows.push(row(answer.published > 0, `${answer.published} PUB`, `of ${answer.count}`));
+        const totals = new Map<string, number>();
+        for (const tally of all) if (tally.group) totals.set(tally.group, (totals.get(tally.group) ?? 0) + 1);
+        for (const [group, total] of [...totals].sort(([first], [second]) => first.localeCompare(second))) {
+          lines.push(() => row(entries.has(group), group, `${total}`, `<button type="button" class="wbs-key dv-key" data-is07-group="${escapeMarkup(group)}" aria-label="Its tallies">›</button>${switchKey(group, entries.has(group))}`));
+        }
+      }
+      const pages = Math.max(1, Math.ceil(lines.length / PICK_LINES));
+      const page = Math.min(this.pickPage, pages - 1);
+      publishRows.push(...lines.slice(page * PICK_LINES, (page + 1) * PICK_LINES).map((line) => line()));
+      const turn = (to: number, mark: string, name: string) =>
+        `<button type="button" class="wbs-key dv-key" data-is07-page="${to}" aria-label="${name}"${to < 0 || to >= pages ? ' disabled' : ''}>${mark}</button>`;
+      publishRows.push(row(false, `${page + 1} / ${pages}`, '', turn(page - 1, '‹', 'Page before') + turn(page + 1, '›', 'Next page')));
+    }
     // The NMOS TOOLKIT key under the node's lines (NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
     // 2026-12-09: "a button on an IS-12 and IS-07 module"). It is mounted again with each draw.
     this.put(moduleHtml('NODE', [...nodeRows, '<div class="is07-kit" data-nmos-kit></div>'], '', tab) + views + moduleHtml('PIPE', pipe, 'No change yet')
-      + moduleHtml('WILD', wild, 'No IS-07 senders heard') + moduleHtml('TALLY IN', tallyInRows, 'RX a WILD sender, or IS-05'));
+      + moduleHtml('WILD', wild, 'No IS-07 senders heard') + moduleHtml('TALLY IN', tallyInRows, 'RX a WILD sender, or IS-05')
+      + (publishRows.length ? moduleHtml('PUBLISH', publishRows) : ''));
     const kit = this.element.querySelector<HTMLElement>('[data-nmos-kit]');
     if (kit) mountToolkit(kit);
   }

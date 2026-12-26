@@ -9,9 +9,10 @@
 //! Why it is a separate file: WILD lists the senders of other nodes; receiver.rs is the one receiver (TALLY IN).
 //! receiver.rs re-exports wild() and run_wild(); lib.rs calls them as `receiver::wild()` and `receiver::run_wild()`.
 
-use crate::receiver::{agent, get_json};
+use crate::receiver::{agent, each_listed, get_json};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -77,76 +78,72 @@ pub(crate) struct WildSender {
     pub control: Option<String>,
 }
 
-/// The devices of a listing that are not ours: id → (node id, Connection API href). Why: senders_at() keeps only
+/// Adds a device of a listing to `map`, unless it is ours: id → Connection API href. Why: senders_at() keeps only
 /// senders of these devices; it covers our own senders seen through a registry's Query API too.
-fn device_map(devices: &Value, own_node: &str) -> HashMap<String, Option<String>> {
-    let mut map = HashMap::new();
-    for device in devices.as_array().into_iter().flatten() {
-        let (Some(id), node) = (device["id"].as_str(), device["node_id"].as_str()) else { continue };
-        if node == Some(own_node) {
-            continue;
-        }
-        let control = device["controls"].as_array().and_then(|controls| {
-            controls
-                .iter()
-                .find(|control| control["type"].as_str().is_some_and(|control_type| control_type.starts_with("urn:x-nmos:control:sr-ctrl")))
-                .and_then(|control| control["href"].as_str().map(String::from))
-        });
-        map.insert(id.to_string(), control);
+fn add_device(map: &mut HashMap<String, Option<String>>, device: &Value, own_node: &str) {
+    let Some(id) = device["id"].as_str() else { return };
+    if device["node_id"].as_str() == Some(own_node) {
+        return;
     }
-    map
+    let control = device["controls"].as_array().and_then(|controls| {
+        controls
+            .iter()
+            .find(|control| control["type"].as_str().is_some_and(|control_type| control_type.starts_with("urn:x-nmos:control:sr-ctrl")))
+            .and_then(|control| control["href"].as_str().map(String::from))
+    });
+    map.insert(id.to_string(), control);
 }
 
-/// The flows of a listing: id → event type. Why: each WILD sender shows its flow's event type.
-fn flow_map(flows: &Value) -> HashMap<String, Value> {
-    flows.as_array().into_iter().flatten().filter_map(|flow| Some((flow["id"].as_str()?.to_string(), flow["event_type"].clone()))).filter(|(_, event_type)| !event_type.is_null()).collect()
-}
-
-/// The IS-07 senders of a listing whose device is in `devices`, at most WILD_MAXIMUM. Why: senders_at() and the test.
-fn pick_senders(senders: &Value, devices: &HashMap<String, Option<String>>, flows: &HashMap<String, Value>) -> Vec<WildSender> {
-    let mut out = Vec::new();
-    for sender in senders.as_array().into_iter().flatten() {
-        if out.len() >= WILD_MAXIMUM {
-            break;
-        }
-        let Some(transport) = sender["transport"].as_str().filter(|transport| transport.starts_with("urn:x-nmos:transport:websocket") || transport.starts_with("urn:x-nmos:transport:mqtt")) else { continue };
-        let Some(control) = sender["device_id"].as_str().and_then(|device_id| devices.get(device_id)) else { continue };
-        let Some(id) = sender["id"].as_str().filter(|id| !id.is_empty()) else { continue };
-        out.push(WildSender {
-            id: id.to_string(),
-            label: sender["label"].as_str().unwrap_or("").to_string(),
-            description: sender["description"].as_str().unwrap_or("").to_string(),
-            transport: transport.rsplit(':').next().unwrap_or("").to_string(),
-            event_type: sender["flow_id"].as_str().and_then(|flow_id| flows.get(flow_id)).cloned().unwrap_or(Value::Null),
-            control: control.clone(),
-        });
-    }
-    out
-}
-
-/// Joins the three listings of a base, leaving out the devices of node `own_node`. Why: the pure form of
-/// senders_at(), for the test.
-#[cfg(test)]
-fn join(devices: &Value, flows: &Value, senders: &Value, own_node: &str) -> Vec<WildSender> {
-    pick_senders(senders, &device_map(devices, own_node), &flow_map(flows))
+/// Gives an IS-07 sender of a listing whose device is in `devices`, with its flow's id (its event type comes later).
+fn pick_sender(sender: &Value, devices: &HashMap<String, Option<String>>) -> Option<(WildSender, String)> {
+    let transport = sender["transport"].as_str().filter(|transport| transport.starts_with("urn:x-nmos:transport:websocket") || transport.starts_with("urn:x-nmos:transport:mqtt"))?;
+    let control = sender["device_id"].as_str().and_then(|device_id| devices.get(device_id))?;
+    let id = sender["id"].as_str().filter(|id| !id.is_empty())?;
+    let picked = WildSender {
+        id: id.to_string(),
+        label: sender["label"].as_str().unwrap_or("").to_string(),
+        description: sender["description"].as_str().unwrap_or("").to_string(),
+        transport: transport.rsplit(':').next().unwrap_or("").to_string(),
+        event_type: Value::Null,
+        control: control.clone(),
+    };
+    Some((picked, sender["flow_id"].as_str().unwrap_or("").to_string()))
 }
 
 /// Gives the IS-07 senders of one Node API or Query API, other nodes' only, at most WILD_MAXIMUM.
 ///
-/// Why: run_wild() lists them. Devices first (a base with only our devices stops there), then flows, then senders;
-/// each listing is dropped as soon as its map is built.
+/// Why: run_wild() lists them. Devices first (a base with only our devices stops there), then senders up to
+/// WILD_MAXIMUM, then the flows of those. Each listing is read item by item, however big it is.
 fn senders_at(http_agent: &ureq::Agent, base: &str, query: bool, own_node: &str) -> Vec<WildSender> {
     let root = if query { format!("{base}/x-nmos/query/v1.3") } else { format!("{base}/x-nmos/node/v1.3") };
-    let devices = match get_json(http_agent, &format!("{root}/devices")) {
-        Some(listing) => device_map(&listing, own_node),
-        None => return vec![],
-    };
+    let mut devices = HashMap::new();
+    each_listed(http_agent, &format!("{root}/devices"), |device| {
+        add_device(&mut devices, &device, own_node);
+        ControlFlow::Continue(())
+    });
     if devices.is_empty() {
         return vec![];
     }
-    let flows = get_json(http_agent, &format!("{root}/flows")).map(|listing| flow_map(&listing)).unwrap_or_default();
-    let Some(senders) = get_json(http_agent, &format!("{root}/senders")) else { return vec![] };
-    pick_senders(&senders, &devices, &flows)
+    let mut picked: Vec<(WildSender, String)> = Vec::new();
+    each_listed(http_agent, &format!("{root}/senders"), |sender| {
+        picked.extend(pick_sender(&sender, &devices));
+        if picked.len() < WILD_MAXIMUM { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+    });
+    if picked.is_empty() {
+        return vec![];
+    }
+    // flow id → its event type, for the flows of the picked senders only.
+    let mut event_types: HashMap<&str, Value> = picked.iter().map(|(_, flow_id)| (flow_id.as_str(), Value::Null)).collect();
+    let mut missing = event_types.len();
+    each_listed(http_agent, &format!("{root}/flows"), |flow| {
+        if let Some(event_type) = flow["id"].as_str().and_then(|id| event_types.get_mut(id)) {
+            *event_type = flow["event_type"].clone();
+            missing = missing.saturating_sub(1);
+        }
+        if missing > 0 { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+    });
+    let event_types: Vec<Value> = picked.iter().map(|(_, flow_id)| event_types.get(flow_id.as_str()).cloned().unwrap_or(Value::Null)).collect();
+    picked.into_iter().zip(event_types).map(|((sender, _), event_type)| WildSender { event_type, ..sender }).collect()
 }
 
 /// True when a Node API base is this node: our port on one of our addresses, or its /self gives our node id.
@@ -184,6 +181,8 @@ pub fn run_wild() {
         std::thread::Builder::new().name("is07-browse".into()).spawn(move || browse(service_type, query)).ok();
     }
     let http_agent = agent();
+    // A big node's listing takes longer than one small answer.
+    let listing_agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
     // sender id → its transport parameters. They do not change often: read them again after 60 seconds.
     let mut transports: HashMap<String, (Value, Instant)> = HashMap::new();
     // base → its last listing, and when.
@@ -216,7 +215,7 @@ pub fn run_wild() {
                 continue;
             }
             if listed.get(base).is_none_or(|(_, listed_at)| listed_at.elapsed() >= RELIST) {
-                let listing = senders_at(&http_agent, base, query, &own_node);
+                let listing = senders_at(&listing_agent, base, query, &own_node);
                 listed.insert(base.clone(), (listing, Instant::now()));
             }
             let Some((senders, _)) = listed.get(base) else { continue };
@@ -261,28 +260,57 @@ pub fn run_wild() {
 mod tests {
     use super::*;
 
+    /// A node on the loopback address that answers its three listings. Gives its base URL.
+    fn fake_node(devices: Value, flows: Value, senders: Value) -> String {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let bodies = [("devices", devices.to_string()), ("flows", flows.to_string()), ("senders", senders.to_string())];
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let body = bodies.iter().find(|(name, _)| request.url().ends_with(name)).map(|(_, body)| body.clone()).unwrap_or_default();
+                let _ = request.respond(tiny_http::Response::from_string(body));
+            }
+        });
+        base
+    }
+
     #[test]
-    fn the_join_skips_our_node_stops_at_200_and_keeps_small_structs() {
+    fn a_node_with_14000_senders_is_listed_and_only_200_kept() {
+        let devices = json!([{"id": "their-dev", "node_id": "their-node", "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1", "href": "http://192.0.2.2/x-nmos/connection/v1.1/"}]}]);
+        let flows: Vec<Value> = (0..14_000).map(|number| json!({"id": format!("flow-{number}"), "event_type": "boolean"})).collect();
+        let senders: Vec<Value> = (0..14_000)
+            .map(|number| json!({"id": format!("sender-{number}"), "device_id": "their-dev", "flow_id": format!("flow-{number}"), "transport": "urn:x-nmos:transport:websocket",
+                                 "label": format!("LAMP {number}"), "description": "d".repeat(200)}))
+            .collect();
+        assert!(json!(senders).to_string().len() > 2 * 1024 * 1024);
+        let base = fake_node(devices, json!(flows), json!(senders));
+        let got = senders_at(&ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build(), &base, false, "our-node");
+        assert_eq!(got.len(), WILD_MAXIMUM);
+        assert!(got.iter().all(|sender| sender.event_type == json!("boolean")));
+    }
+
+    #[test]
+    fn our_node_and_other_transports_are_skipped() {
         let own_node = "our-node";
         let devices = json!([
-            {"id": "our-dev", "node_id": own_node, "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1", "href": "http://10.0.0.1:9013/x-nmos/connection/v1.1/"}]},
-            {"id": "their-dev", "node_id": "their-node", "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1", "href": "http://10.0.0.2/x-nmos/connection/v1.1/"}]},
+            {"id": "our-dev", "node_id": own_node},
+            {"id": "their-dev", "node_id": "their-node", "controls": [{"type": "urn:x-nmos:control:sr-ctrl/v1.1", "href": "http://192.0.2.2/x-nmos/connection/v1.1/"}]},
         ]);
         let flows = json!([{"id": "f1", "event_type": "boolean"}, {"id": "f2", "format": "urn:x-nmos:format:video"}]);
-        // 10,000 of our own senders first, then theirs.
-        let mut senders: Vec<Value> = (0..10_000).map(|number| json!({"id": format!("ours-{number}"), "device_id": "our-dev", "flow_id": "f1", "transport": "urn:x-nmos:transport:websocket", "label": "x"})).collect();
-        senders.push(json!({"id": "rtp", "device_id": "their-dev", "flow_id": "f2", "transport": "urn:x-nmos:transport:rtp"}));
-        senders.push(json!({"id": "unknown-dev", "device_id": "nobody", "flow_id": "f1", "transport": "urn:x-nmos:transport:mqtt"}));
-        senders.extend((0..300).map(|number| json!({"id": format!("theirs-{number}"), "device_id": "their-dev", "flow_id": "f1", "transport": "urn:x-nmos:transport:mqtt", "label": format!("T{number}"), "description": "d"})));
-        let got = join(&devices, &flows, &Value::Array(senders), own_node);
-        assert_eq!(got.len(), WILD_MAXIMUM);
-        assert!(got.iter().all(|sender| sender.id.starts_with("theirs-")));
-        assert_eq!(got[0], WildSender {
-            id: "theirs-0".into(), label: "T0".into(), description: "d".into(), transport: "mqtt".into(),
-            event_type: json!("boolean"), control: Some("http://10.0.0.2/x-nmos/connection/v1.1/".into()),
-        });
+        let senders = json!([
+            {"id": "ours", "device_id": "our-dev", "flow_id": "f1", "transport": "urn:x-nmos:transport:websocket"},
+            {"id": "rtp", "device_id": "their-dev", "flow_id": "f2", "transport": "urn:x-nmos:transport:rtp"},
+            {"id": "unknown-device", "device_id": "nobody", "flow_id": "f1", "transport": "urn:x-nmos:transport:mqtt"},
+            {"id": "theirs", "device_id": "their-dev", "flow_id": "f1", "transport": "urn:x-nmos:transport:mqtt", "label": "T", "description": "d"},
+        ]);
+        let base = fake_node(devices, flows, senders);
+        let got = senders_at(&agent(), &base, false, own_node);
+        assert_eq!(got, [WildSender {
+            id: "theirs".into(), label: "T".into(), description: "d".into(), transport: "mqtt".into(),
+            event_type: json!("boolean"), control: Some("http://192.0.2.2/x-nmos/connection/v1.1/".into()),
+        }]);
         // Only our devices: nothing is kept.
-        let only_ours = json!([{"id": "our-dev", "node_id": own_node}]);
-        assert!(device_map(&only_ours, own_node).is_empty());
+        let base = fake_node(json!([{"id": "our-dev", "node_id": own_node}]), json!([]), json!([]));
+        assert!(senders_at(&agent(), &base, false, own_node).is_empty());
     }
 }

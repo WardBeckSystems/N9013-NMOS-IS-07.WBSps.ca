@@ -1,12 +1,13 @@
 // Copyright (c) 2016 Tony Kuzub, contributor and maintainer (i@like.audio). Licensed under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0). Ward-Beck Systems is a trademark (Ward-Beck.com - Ward-Beck.ca).
 //! The plugin of IS-07: /api/is07. GET gives what the face draws (?since=rev: only the tallies changed after rev, at
 //! most 500 in one answer).
-//! POST takes the lamps and keys from the face (`{lamps}`) or a TALLY IN pick (`{rx}`).
+//! POST takes the lamps and keys from the face (`{lamps}`), a TALLY IN pick (`{rx}`) or a change of the published set
+//! (`{publish, unpublish}`).
 //!
 //! Why it is a separate file: the Tap host knows a module only through its Plugin. lib.rs re-exports plug(), and the
 //! host calls it.
 
-use serde_json::json;
+use serde_json::{json, Value};
 use wbs_plugin::reply::{loads_obj, qs_int};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
@@ -28,9 +29,9 @@ impl Plugin for Is07 {
         crate::start();
     }
     /// Keeps the pages' lamp reports out of the host's log. Why: a lamp report is not a change. A TALLY IN pick ("rx")
-    /// goes into the log.
+    /// and a change of the published set go into the log.
     fn quiet_post(&self, path: &str, body: &str) -> bool {
-        path == "/api/is07" && !body.contains("\"rx\"")
+        path == "/api/is07" && !["\"rx\"", "\"publish\"", "\"unpublish\""].iter().any(|key| body.contains(key))
     }
     /// Answers GET /api/is07[?since=rev][&limit=count] (at most 500 tallies in one answer). Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
@@ -40,7 +41,8 @@ impl Plugin for Is07 {
             Ok(json_reply(&crate::status(since, limit)))
         })
     }
-    /// Answers POST /api/is07 (`{lamps}` and `{rx}`). Why: the face reports its lamps and picks the TALLY IN source.
+    /// Answers POST /api/is07 (`{lamps}`, `{rx}` and `{publish, unpublish}`). Why: the face reports its lamps, picks
+    /// the TALLY IN source and switches what the node publishes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
             let request = loads_obj(body)?;
@@ -51,6 +53,10 @@ impl Plugin for Is07 {
             if let Some(pick) = request.get("rx") {
                 out["rx"] = crate::receiver::pick(pick).unwrap_or_else(|error| json!({"error": error}));
             }
+            if request.contains_key("publish") || request.contains_key("unpublish") {
+                let changed = entries(request.get("publish")).and_then(|publish| crate::published::change(&publish, &entries(request.get("unpublish"))?));
+                out["publish"] = changed.unwrap_or_else(|error| json!({"error": error}));
+            }
 
             out["rev"] = json!(crate::state().lock().unwrap().rev);
             // The time when this Tap started. A page that sees it change sends all its lamps again.
@@ -58,6 +64,14 @@ impl Plugin for Is07 {
             Ok(json_reply(&out))
         })
     }
+}
+
+/// Gives the entries of `publish` or `unpublish`: a list of words (absent: none). Why: anything else is refused whole.
+fn entries(list: Option<&Value>) -> Result<Vec<String>, String> {
+    let Some(list) = list else { return Ok(Vec::new()) };
+    list.as_array()
+        .and_then(|entries| entries.iter().map(|entry| entry.as_str().map(String::from)).collect())
+        .ok_or_else(|| "publish and unpublish are lists of groups or paths".to_string())
 }
 
 /// Registers the IS-07 plugin with the host. Why: the host calls it when it starts, to add the route.

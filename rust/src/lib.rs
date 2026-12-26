@@ -8,7 +8,8 @@
 //! A TALLY is one boolean (or number, or string) state with a path ("faders/3/level"). The tallies are the Tap's own:
 //! its parameter registry (parameters.rs) and what only it knows for sure (the signal tallies: the signal on each MXL (Media eXchange
 //! Layer) flow). An outside client (LOGIC, a script) can still set one with POST /api/is07 {lamps}; the XTM (Ward-Beck
-//! XTM console) page no longer does (XTM #42). Each tally is one IS-07 event source, with its flow and its sender, on this module's own NMOS node:
+//! XTM console) page no longer does (XTM #42). Each published tally is one IS-07 event source, with its flow and its sender,
+//! on this module's own NMOS node (published.rs: all of them, or only the groups and paths switched on):
 //!
 //! - :9013 (WBS_IS07_PORT, on each interface):
 //!   - /x-nmos/node/v1.3/: the IS-04 node: node, device, sources and flows (urn:x-nmos:format:data, application/json,
@@ -29,14 +30,16 @@
 //! parameter is a tally (from "tap") at its clean path ("faders/3/level"), with its type: a number as a number with
 //! its range and unit, an enum as string/enum with its values, a word as a string (parameters.rs).
 //!
-//! - GET  /api/is07[?since=rev][&limit=count]: `{node, rev, head, more, tallies, events, wild, rx}` (?since: only the tallies
-//!   changed after rev; at most 500 in one answer: while `more`, ask again with ?since=rev).
-//! - POST /api/is07: `{lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}`.
+//! - GET  /api/is07[?since=rev][&limit=count]: `{node, rev, head, more, count, published, publish, tallies, events, wild, rx}`
+//!   (?since: only the tallies changed after rev; at most 500 in one answer: while `more`, ask again with ?since=rev).
+//! - POST /api/is07: `{lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}`, and
+//!   `{publish: [group or path], unpublish: [group or path]}`.
 //!
 //! Files:
 //! - lib.rs (this file): the API replies, the devices list and the start. The store of tallies and one tally's IS-07
 //!   messages, ids and times are the library wbs-tally (utils/tally), re-exported here.
 //! - node.rs: the NMOS node's resources and its routes (IS-04, IS-05, IS-07 Events API).
+//! - published.rs: the tallies that the node lists (`WBS_IS07_PUBLISH`).
 //! - http.rs: the node's HTTP/1.1 listener (and the WebSocket upgrade).
 //! - registrar.rs: the registration with a registry, or the advertisement peer to peer.
 //! - connection.rs: the IS-05 Connection API of the node.
@@ -54,6 +57,7 @@ mod mqtt;
 mod node;
 mod parameters;
 mod plugin;
+mod published;
 mod registrar;
 mod receiver;
 mod signal;
@@ -78,27 +82,34 @@ use std::time::Duration;
 ///
 /// Why: the face polls it. Each call also marks the face as watched (lazy signal and WILD).
 pub fn status(since: u64, limit: usize) -> Value {
+    let published = published::current();
     let now = wbs_common::now_f64();
     let mut store = state().lock().unwrap();
     store.watched_at = now;
-    let (tallies, rev, more) = page(&store.tallies, since, limit, store.rev);
+    let (mut tallies, rev, more) = page(&store.tallies, since, limit, store.rev);
+    for tally in &mut tallies {
+        let listed = tally["path"].as_str().and_then(|path| store.tallies.get(path)).is_some_and(|stored| published.includes(stored));
+        tally["published"] = json!(listed);
+    }
+    let published_count = store.tallies.values().filter(|tally| published.includes(tally)).count();
     let events: Vec<Value> = store.events.iter().map(|event| json!({"at": event.at, "path": event.path, "label": event.label, "value": event.value})).collect();
     let (head, count, subs) = (store.rev, store.tallies.len(), websocket::CONNECTED.load(std::sync::atomic::Ordering::Relaxed));
     drop(store);
     json!({
         "node": node::status(), "mqtt": mqtt::status(), "rev": rev, "head": head, "more": more, "count": count,
-        "subscribers": subs, "since": since, "tallies": tallies, "events": events, "wild": receiver::wild(), "rx": receiver::status(),
+        "published": published_count, "publish": published.to_json(), "subscribers": subs, "since": since, "tallies": tallies, "events": events, "wild": receiver::wild(), "rx": receiver::status(),
     })
 }
 
-/// Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a
-/// source of it), the TALLY IN receiver and the MQTT client.
+/// Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each published
+/// tally a source of it), the TALLY IN receiver and the MQTT client.
 ///
 /// Why: the devices list shows what this plugin runs. The tallies are the node's sources: the list counts them and
 /// does not list them (thousands). The call is fast: counters and flags under their locks (no address lookup, no
 /// browse).
 pub fn devices() -> Vec<wbs_plugin::Device> {
-    let (tallies, rev) = { let store = state().lock().unwrap(); (store.tallies.len(), store.rev) };
+    let published = published::current();
+    let (tallies, rev) = { let store = state().lock().unwrap(); (store.tallies.values().filter(|tally| published.includes(tally)).count(), store.rev) };
     let (on_air, registry) = node::on_air();
     let tally_in = receiver::status();
     devices_of(tallies, rev, on_air, registry, &tally_in, mqtt::broker().map(|(host, port)| format!("{host}:{port}")), mqtt::connected())
