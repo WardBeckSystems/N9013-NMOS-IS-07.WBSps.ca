@@ -1,5 +1,75 @@
 # NMOS IS-07 (N9013)
 
+<!-- made:blocks -->
+## Block diagrams
+
+Solid lines: audio or data. Dotted lines: side chain or control. What each block does: [BLOCKS.md](BLOCKS.md).
+
+### N9013-NODE NMOS IS-07 Node, Tallies and Pipe
+
+```mermaid
+flowchart LR
+    N9013_NODE__parameters(["PARAMETER REGISTRY"])
+    N9013_NODE__signal>"SIGNAL TALLIES"]
+    N9013_NODE__lamps(["POSTED LAMPS"])
+    N9013_NODE__tallies[("TALLY STORE")]
+    N9013_NODE__published["PUBLISHED SET"]
+    N9013_NODE__access{{"WRITE GUARD"}}
+    N9013_NODE__is05[["IS-05 SENDERS"]]
+    N9013_NODE__node(["IS-04 + EVENTS API"])
+    N9013_NODE__websocket(["WEBSOCKET"])
+    N9013_NODE__mqtt(["MQTT CLIENT"])
+    N9013_NODE__registrar[["REGISTRATION"]]
+    N9013_NODE__face(["GET /api/is07"])
+    N9013_NODE__parameters --> N9013_NODE__tallies
+    N9013_NODE__signal --> N9013_NODE__tallies
+    N9013_NODE__lamps --> N9013_NODE__tallies
+    N9013_NODE__tallies --> N9013_NODE__published
+    N9013_NODE__published --> N9013_NODE__node
+    N9013_NODE__tallies --> N9013_NODE__websocket
+    N9013_NODE__published --> N9013_NODE__mqtt
+    N9013_NODE__tallies --> N9013_NODE__face
+    N9013_NODE__node --> N9013_NODE__registrar
+    N9013_NODE__access -.-> N9013_NODE__is05
+    N9013_NODE__is05 -.-> N9013_NODE__websocket
+    N9013_NODE__is05 -.-> N9013_NODE__mqtt
+    N9013_NODE__published -.-> N9013_NODE__registrar
+```
+
+### N9013-WILD NMOS IS-07 Wild
+
+```mermaid
+flowchart LR
+    N9013_WILD__bonjour(["BONJOUR BROWSE"])
+    N9013_WILD__ask{{"WATCHED GATE"}}
+    N9013_WILD__list["SENDER LISTING"]
+    N9013_WILD__state["SENDER STATE"]
+    N9013_WILD__wild(["WILD LIST"])
+    N9013_WILD__bonjour --> N9013_WILD__list
+    N9013_WILD__list --> N9013_WILD__state
+    N9013_WILD__state --> N9013_WILD__wild
+    N9013_WILD__ask -.-> N9013_WILD__list
+```
+
+### N9013-TALLY-IN NMOS IS-07 Tally In
+
+```mermaid
+flowchart LR
+    N9013_TALLY_IN__pick(["FACE PICK"])
+    N9013_TALLY_IN__patch(["CONTROLLER PATCH"])
+    N9013_TALLY_IN__is05[["IS-05 ACTIVATION"]]
+    N9013_TALLY_IN__subscribe(["WEBSOCKET CLIENT"])
+    N9013_TALLY_IN__value[("TALLY VALUE")]
+    N9013_TALLY_IN__face(["RECEIVED TALLY"])
+    N9013_TALLY_IN__subscribe --> N9013_TALLY_IN__value
+    N9013_TALLY_IN__value --> N9013_TALLY_IN__face
+    N9013_TALLY_IN__pick -.-> N9013_TALLY_IN__is05
+    N9013_TALLY_IN__patch -.-> N9013_TALLY_IN__is05
+    N9013_TALLY_IN__is05 -.-> N9013_TALLY_IN__subscribe
+```
+
+<!-- /made:blocks -->
+
 <!-- made:top -->
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|

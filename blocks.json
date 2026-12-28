@@ -1,0 +1,310 @@
+{"format": 1, "devices": [
+{
+ "device": "N9013-NODE",
+ "title": "NMOS IS-07 Node, Tallies and Pipe",
+ "plugin": "is07",
+ "source": [
+  "rust/src/plugin.rs",
+  "rust/src/lib.rs",
+  "rust/src/node.rs",
+  "rust/src/http.rs",
+  "rust/src/websocket.rs",
+  "rust/src/mqtt.rs",
+  "rust/src/registrar.rs",
+  "rust/src/connection.rs",
+  "rust/src/published.rs",
+  "rust/src/parameters.rs",
+  "rust/src/signal.rs"
+ ],
+ "blocks": [
+  {
+   "id": "parameters",
+   "label": "PARAMETER REGISTRY",
+   "role": "input",
+   "does": "Every Tap parameter as a tally; changes taken each 100 ms",
+   "parameters": []
+  },
+  {
+   "id": "signal",
+   "label": "SIGNAL TALLIES",
+   "role": "detector",
+   "does": "Each 250 ms while heard: each MXL flow over -50 dBFS, held 1 s, last 2400 samples",
+   "parameters": []
+  },
+  {
+   "id": "lamps",
+   "label": "POSTED LAMPS",
+   "role": "input",
+   "does": "POST /api/is07 {lamps} from LOGIC or a script",
+   "parameters": []
+  },
+  {
+   "id": "tallies",
+   "label": "TALLY STORE",
+   "role": "store",
+   "does": "Boolean, number, string or enum per path, with revision and events (wbs-tally)",
+   "parameters": []
+  },
+  {
+   "id": "published",
+   "label": "PUBLISHED SET",
+   "role": "filter",
+   "does": "WBS_IS07_PUBLISH all (default) or asked: groups NDI, SIG, TALLY, VISION MIXER plus switched-on entries",
+   "parameters": []
+  },
+  {
+   "id": "access",
+   "label": "WRITE GUARD",
+   "role": "switch",
+   "does": "PATCH and bulk POST need an allowed peer or token and an allowed web origin; WebSocket checks the origin",
+   "parameters": []
+  },
+  {
+   "id": "is05",
+   "label": "IS-05 SENDERS",
+   "role": "control",
+   "does": "staged/active, immediate or scheduled activation, master_enable, bulk; 423 while pending",
+   "parameters": []
+  },
+  {
+   "id": "node",
+   "label": "IS-04 + EVENTS API",
+   "role": "output",
+   "does": "HTTP on :9013: node, sources, flows, senders, receivers; type and state of each source",
+   "parameters": []
+  },
+  {
+   "id": "websocket",
+   "label": "WEBSOCKET",
+   "role": "output",
+   "does": "/x-nmos/events/v1.0/ws: subscribe, state, changes; closed after 12 s without health",
+   "parameters": []
+  },
+  {
+   "id": "mqtt",
+   "label": "MQTT CLIENT",
+   "role": "output",
+   "does": "MQTT 3.1.1 QoS 0, retained x-nmos/events/1.0/{source}/{type}, Last Will, retry 5 s",
+   "parameters": []
+  },
+  {
+   "id": "registrar",
+   "label": "REGISTRATION",
+   "role": "control",
+   "does": "Registry with heartbeat each 5 s, else peer to peer on _nmos-node._tcp after 5 s",
+   "parameters": []
+  },
+  {
+   "id": "face",
+   "label": "GET /api/is07",
+   "role": "output",
+   "does": "Tallies since a revision, at most 500 per reply, events and node state",
+   "parameters": []
+  }
+ ],
+ "connections": [
+  [
+   "parameters",
+   "tallies"
+  ],
+  [
+   "signal",
+   "tallies"
+  ],
+  [
+   "lamps",
+   "tallies"
+  ],
+  [
+   "tallies",
+   "published"
+  ],
+  [
+   "published",
+   "node"
+  ],
+  [
+   "tallies",
+   "websocket"
+  ],
+  [
+   "published",
+   "mqtt"
+  ],
+  [
+   "tallies",
+   "face"
+  ],
+  [
+   "node",
+   "registrar"
+  ],
+  [
+   "access",
+   "is05",
+   "control"
+  ],
+  [
+   "is05",
+   "websocket",
+   "control"
+  ],
+  [
+   "is05",
+   "mqtt",
+   "control"
+  ],
+  [
+   "published",
+   "registrar",
+   "control"
+  ]
+ ]
+},
+{
+ "device": "N9013-WILD",
+ "title": "NMOS IS-07 Wild",
+ "plugin": "is07",
+ "source": [
+  "rust/src/lib.rs",
+  "rust/src/wild.rs",
+  "rust/src/receiver.rs"
+ ],
+ "blocks": [
+  {
+   "id": "bonjour",
+   "label": "BONJOUR BROWSE",
+   "role": "input",
+   "does": "_nmos-node._tcp and _nmos-query._tcp of other nodes",
+   "parameters": []
+  },
+  {
+   "id": "ask",
+   "label": "WATCHED GATE",
+   "role": "switch",
+   "does": "Looks each 3 s, only within 10 s of GET /api/is07",
+   "parameters": []
+  },
+  {
+   "id": "list",
+   "label": "SENDER LISTING",
+   "role": "processor",
+   "does": "IS-07 senders, at most 200; listed again after 30 s; own node skipped",
+   "parameters": []
+  },
+  {
+   "id": "state",
+   "label": "SENDER STATE",
+   "role": "processor",
+   "does": "IS-05 active transport (kept 60 s) and Events API state of each sender",
+   "parameters": []
+  },
+  {
+   "id": "wild",
+   "label": "WILD LIST",
+   "role": "output",
+   "does": "Label, type, transport, value and source, in GET /api/is07",
+   "parameters": []
+  }
+ ],
+ "connections": [
+  [
+   "bonjour",
+   "list"
+  ],
+  [
+   "list",
+   "state"
+  ],
+  [
+   "state",
+   "wild"
+  ],
+  [
+   "ask",
+   "list",
+   "control"
+  ]
+ ]
+},
+{
+ "device": "N9013-TALLY-IN",
+ "title": "NMOS IS-07 Tally In",
+ "plugin": "is07",
+ "source": [
+  "rust/src/plugin.rs",
+  "rust/src/receiver.rs",
+  "rust/src/connection.rs",
+  "rust/src/node.rs"
+ ],
+ "blocks": [
+  {
+   "id": "pick",
+   "label": "FACE PICK",
+   "role": "input",
+   "does": "POST /api/is07 {rx}: connection_uri and source_id, or null to let go",
+   "parameters": []
+  },
+  {
+   "id": "patch",
+   "label": "CONTROLLER PATCH",
+   "role": "input",
+   "does": "IS-05 PATCH of the one receiver's staged on :9013",
+   "parameters": []
+  },
+  {
+   "id": "is05",
+   "label": "IS-05 ACTIVATION",
+   "role": "control",
+   "does": "Checks and activates; the face pick is an immediate activation",
+   "parameters": []
+  },
+  {
+   "id": "subscribe",
+   "label": "WEBSOCKET CLIENT",
+   "role": "input",
+   "does": "Subscribes to the sender, health each 5 s, connects again after 5 s",
+   "parameters": []
+  },
+  {
+   "id": "value",
+   "label": "TALLY VALUE",
+   "role": "store",
+   "does": "Connected, label, value and error",
+   "parameters": []
+  },
+  {
+   "id": "face",
+   "label": "RECEIVED TALLY",
+   "role": "output",
+   "does": "Shown as rx in GET /api/is07",
+   "parameters": []
+  }
+ ],
+ "connections": [
+  [
+   "subscribe",
+   "value"
+  ],
+  [
+   "value",
+   "face"
+  ],
+  [
+   "pick",
+   "is05",
+   "control"
+  ],
+  [
+   "patch",
+   "is05",
+   "control"
+  ],
+  [
+   "is05",
+   "subscribe",
+   "control"
+  ]
+ ]
+}
+]}

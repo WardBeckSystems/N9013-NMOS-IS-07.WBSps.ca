@@ -34,9 +34,262 @@
       "resources": [
         "ResourceList",
         "DeviceInfo",
-        "State"
+        "State",
+        "X-Blocks"
       ],
-      "parameters": []
+      "parameters": [],
+      "blocks": [
+        {
+          "name": "N9013-NODE/parameters",
+          "label": "PARAMETER REGISTRY",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/signal",
+          "label": "SIGNAL TALLIES",
+          "role": "detector",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/lamps",
+          "label": "POSTED LAMPS",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/tallies",
+          "label": "TALLY STORE",
+          "role": "store",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/published",
+          "label": "PUBLISHED SET",
+          "role": "filter",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/access",
+          "label": "WRITE GUARD",
+          "role": "switch",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/is05",
+          "label": "IS-05 SENDERS",
+          "role": "control",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/node",
+          "label": "IS-04 + EVENTS API",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/websocket",
+          "label": "WEBSOCKET",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/mqtt",
+          "label": "MQTT CLIENT",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/registrar",
+          "label": "REGISTRATION",
+          "role": "control",
+          "parameters": []
+        },
+        {
+          "name": "N9013-NODE/face",
+          "label": "GET /api/is07",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "N9013-WILD/bonjour",
+          "label": "BONJOUR BROWSE",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-WILD/ask",
+          "label": "WATCHED GATE",
+          "role": "switch",
+          "parameters": []
+        },
+        {
+          "name": "N9013-WILD/list",
+          "label": "SENDER LISTING",
+          "role": "processor",
+          "parameters": []
+        },
+        {
+          "name": "N9013-WILD/state",
+          "label": "SENDER STATE",
+          "role": "processor",
+          "parameters": []
+        },
+        {
+          "name": "N9013-WILD/wild",
+          "label": "WILD LIST",
+          "role": "output",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/pick",
+          "label": "FACE PICK",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/patch",
+          "label": "CONTROLLER PATCH",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/is05",
+          "label": "IS-05 ACTIVATION",
+          "role": "control",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/subscribe",
+          "label": "WEBSOCKET CLIENT",
+          "role": "input",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/value",
+          "label": "TALLY VALUE",
+          "role": "store",
+          "parameters": []
+        },
+        {
+          "name": "N9013-TALLY-IN/face",
+          "label": "RECEIVED TALLY",
+          "role": "output",
+          "parameters": []
+        }
+      ],
+      "connections": [
+        {
+          "source": "N9013-NODE/parameters",
+          "destination": "N9013-NODE/tallies",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/signal",
+          "destination": "N9013-NODE/tallies",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/lamps",
+          "destination": "N9013-NODE/tallies",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/tallies",
+          "destination": "N9013-NODE/published",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/published",
+          "destination": "N9013-NODE/node",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/tallies",
+          "destination": "N9013-NODE/websocket",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/published",
+          "destination": "N9013-NODE/mqtt",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/tallies",
+          "destination": "N9013-NODE/face",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/node",
+          "destination": "N9013-NODE/registrar",
+          "control": false
+        },
+        {
+          "source": "N9013-NODE/access",
+          "destination": "N9013-NODE/is05",
+          "control": true
+        },
+        {
+          "source": "N9013-NODE/is05",
+          "destination": "N9013-NODE/websocket",
+          "control": true
+        },
+        {
+          "source": "N9013-NODE/is05",
+          "destination": "N9013-NODE/mqtt",
+          "control": true
+        },
+        {
+          "source": "N9013-NODE/published",
+          "destination": "N9013-NODE/registrar",
+          "control": true
+        },
+        {
+          "source": "N9013-WILD/bonjour",
+          "destination": "N9013-WILD/list",
+          "control": false
+        },
+        {
+          "source": "N9013-WILD/list",
+          "destination": "N9013-WILD/state",
+          "control": false
+        },
+        {
+          "source": "N9013-WILD/state",
+          "destination": "N9013-WILD/wild",
+          "control": false
+        },
+        {
+          "source": "N9013-WILD/ask",
+          "destination": "N9013-WILD/list",
+          "control": true
+        },
+        {
+          "source": "N9013-TALLY-IN/subscribe",
+          "destination": "N9013-TALLY-IN/value",
+          "control": false
+        },
+        {
+          "source": "N9013-TALLY-IN/value",
+          "destination": "N9013-TALLY-IN/face",
+          "control": false
+        },
+        {
+          "source": "N9013-TALLY-IN/pick",
+          "destination": "N9013-TALLY-IN/is05",
+          "control": true
+        },
+        {
+          "source": "N9013-TALLY-IN/patch",
+          "destination": "N9013-TALLY-IN/is05",
+          "control": true
+        },
+        {
+          "source": "N9013-TALLY-IN/is05",
+          "destination": "N9013-TALLY-IN/subscribe",
+          "control": true
+        }
+      ]
     }
   ]
 }
