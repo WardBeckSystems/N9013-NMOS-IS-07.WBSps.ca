@@ -276,7 +276,7 @@ export class Is07View {
         `<button type="button" class="wbs-key dv-key" data-is07-page="${to}" aria-label="${name}"${to < 0 || to >= pages ? ' disabled' : ''}>${mark}</button>`;
       publishRows.push(row(false, `${page + 1} / ${pages}`, '', turn(page - 1, '‹', 'Page before') + turn(page + 1, '›', 'Next page')));
     }
-    // The NMOS TOOLKIT key under the node's lines (NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
+    // The NMOS TOOLKIT key under the node's lines (SUB MODULE - NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
     // 2026-12-09: "a button on an IS-12 and IS-07 module"). It is mounted again with each draw.
     this.put(moduleHtml('NODE', [...nodeRows, '<div class="is07-kit" data-nmos-kit></div>'], '', tab) + views + moduleHtml('PIPE', pipe, 'No change yet')
       + moduleHtml('WILD', wild, 'No IS-07 senders heard') + moduleHtml('TALLY IN', tallyInRows, 'RX a WILD sender, or IS-05')
