@@ -110,7 +110,13 @@ fn null_activation() -> Value {
     json!({"mode": null, "requested_time": null, "activation_time": null})
 }
 
-/// Gives the parameters that an endpoint can have (besides `ext_…`), and their JSON (JavaScript Object Notation) types.
+/// The `ext_…` parameters of each endpoint. Why: check() refuses another one, so that a controller cannot add names
+/// without end; constraints() lists them.
+const EXTENSIONS: [&str; 2] = ["ext_is_07_source_id", "ext_is_07_rest_api_url"];
+/// The most characters of a parameter.
+const LONGEST_PARAMETER: usize = 1024;
+
+/// Gives the parameters that an endpoint can have (besides `EXTENSIONS`), and their JSON (JavaScript Object Notation) types.
 ///
 /// Why: check() refuses an unknown parameter or a wrong type; constraints() lists them.
 fn parameters(kind: Kind) -> &'static [(&'static str, &'static [&'static str])] {
@@ -215,8 +221,9 @@ pub fn constraints(kind: Kind) -> Value {
     for (name, _) in parameters(kind) {
         leg.insert((*name).into(), json!({}));
     }
-    leg.insert("ext_is_07_source_id".into(), json!({}));
-    leg.insert("ext_is_07_rest_api_url".into(), json!({}));
+    for name in EXTENSIONS {
+        leg.insert(name.into(), json!({}));
+    }
     json!([leg])
 }
 
@@ -312,12 +319,13 @@ pub fn check(kind: Kind, body: &Value) -> Result<(), String> {
                 }
                 let leg = legs[0].as_object().ok_or("transport_params[0]: an object")?;
                 for (parameter_name, parameter_value) in leg {
-                    if parameter_name.starts_with("ext_") {
-                        continue;
-                    }
-                    let Some((_, types)) = parameters(kind).iter().find(|(name, _)| name == parameter_name) else {
+                    let known = parameters(kind).iter().find(|(name, _)| name == parameter_name).map(|(_, types)| *types);
+                    let Some(types) = known.or(EXTENSIONS.contains(&parameter_name.as_str()).then_some(&["string", "null"])) else {
                         return Err(format!("transport_params[0].{parameter_name}: not a parameter of this endpoint"));
                     };
+                    if parameter_value.as_str().is_some_and(|text| text.len() > LONGEST_PARAMETER) {
+                        return Err(format!("transport_params[0].{parameter_name}: at most {LONGEST_PARAMETER} characters"));
+                    }
                     if !type_ok(parameter_value, types) {
                         return Err(format!("transport_params[0].{parameter_name}: wrong type"));
                     }
@@ -460,6 +468,10 @@ mod tests {
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"bogus": 1})).0, 400);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [{"connection_uri": 5}]})).0, 400);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"receiver_id": "nope"})).0, 400);
+        for wrong in [json!({"ext_other": "a"}), json!({"ext_is_07_source_id": {"a": 1}}), json!({"ext_is_07_source_id": "a".repeat(LONGEST_PARAMETER + 1)})] {
+            assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [wrong]})).0, 400);
+        }
+        assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [{"ext_is_07_source_id": "a"}]})).0, 200);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"receiver_id": SOURCE})).0, 200);
         assert_eq!(staged("t-ws-2", Kind::WebSocket, SOURCE)["receiver_id"], SOURCE);
         let (code, _) = patch("t-rx-2", Kind::Receiver, "", &json!({"activation": {"mode": "activate_scheduled_relative", "requested_time": "100:0"}}));
