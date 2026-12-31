@@ -15,7 +15,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 /// The kind of an endpoint: a WebSocket sender, an MQTT sender, or the receiver (TALLY IN).
@@ -35,10 +35,54 @@ struct Endpoint {
     kind: Kind,
     staged: Value,
     active: Value,
-    /// The token of a pending scheduled activation. A newer PATCH or a cancel makes it stale.
-    pending: Option<u64>,
+    /// The scheduled activation that waits. A cancel takes it away.
+    pending: Option<Scheduled>,
     /// The time of the last activation (0: none yet).
     activated_at: f64,
+}
+
+/// A scheduled activation: its time (seconds since 1970) and its mode.
+struct Scheduled {
+    when: f64,
+    mode: String,
+}
+
+/// Wakes the activation thread. Why: a new activation can be earlier than the one it waits for.
+static NEW_ACTIVATION: Condvar = Condvar::new();
+
+/// The longest wait of the activation thread, in seconds. Why: it looks again when the clock of the computer was set.
+const LONGEST_WAIT: f64 = 60.0;
+
+/// Starts the one thread that makes the scheduled activations, on the first call.
+///
+/// Why: each activation had a thread of its own that slept until its time, also after a cancel. A controller that schedules
+/// and cancels again and again left thousands of them.
+fn start_activations() {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
+        std::thread::Builder::new().name("is07-activate".into()).spawn(|| {
+            let mut endpoints = table().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            loop {
+                let wait = activate_due(&mut endpoints, wbs_common::now_seconds());
+                endpoints = NEW_ACTIVATION.wait_timeout(endpoints, Duration::from_secs_f64(wait)).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
+            }
+        }).ok();
+    });
+}
+
+/// Makes each scheduled activation whose time is there, and gives the seconds to the next one (at most LONGEST_WAIT).
+fn activate_due(endpoints: &mut HashMap<String, Endpoint>, now: f64) -> f64 {
+    let mut wait = LONGEST_WAIT;
+    for (id, endpoint) in endpoints {
+        let Some(scheduled) = &endpoint.pending else { continue };
+        if scheduled.when > now {
+            wait = wait.min(scheduled.when - now);
+        } else {
+            let mode = scheduled.mode.clone();
+            activate(id, endpoint, &mode, now);
+        }
+    }
+    wait.max(0.001)
 }
 
 /// Gives the table of endpoints by id. Why: the API and the scheduled activations share it.
@@ -61,15 +105,18 @@ pub fn activated_at(id: &str) -> f64 {
     table().lock().unwrap().get(id).map(|endpoint| endpoint.activated_at).unwrap_or(0.0)
 }
 
-/// The next token of a scheduled activation. Why: a scheduled thread acts only when its token is still pending.
-static TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
 /// Gives the activation with all fields null. Why: staged goes back to it after an activation or a cancel.
 fn null_activation() -> Value {
     json!({"mode": null, "requested_time": null, "activation_time": null})
 }
 
-/// Gives the parameters that an endpoint can have (besides `ext_…`), and their JSON (JavaScript Object Notation) types.
+/// The `ext_…` parameters of each endpoint. Why: check() refuses another one, so that a controller cannot add names
+/// without end; constraints() lists them.
+const EXTENSIONS: [&str; 2] = ["ext_is_07_source_id", "ext_is_07_rest_api_url"];
+/// The most characters of a parameter.
+const LONGEST_PARAMETER: usize = 1024;
+
+/// Gives the parameters that an endpoint can have (besides `EXTENSIONS`), and their JSON (JavaScript Object Notation) types.
 ///
 /// Why: check() refuses an unknown parameter or a wrong type; constraints() lists them.
 fn parameters(kind: Kind) -> &'static [(&'static str, &'static [&'static str])] {
@@ -174,8 +221,9 @@ pub fn constraints(kind: Kind) -> Value {
     for (name, _) in parameters(kind) {
         leg.insert((*name).into(), json!({}));
     }
-    leg.insert("ext_is_07_source_id".into(), json!({}));
-    leg.insert("ext_is_07_rest_api_url".into(), json!({}));
+    for name in EXTENSIONS {
+        leg.insert(name.into(), json!({}));
+    }
     json!([leg])
 }
 
@@ -271,12 +319,13 @@ pub fn check(kind: Kind, body: &Value) -> Result<(), String> {
                 }
                 let leg = legs[0].as_object().ok_or("transport_params[0]: an object")?;
                 for (parameter_name, parameter_value) in leg {
-                    if parameter_name.starts_with("ext_") {
-                        continue;
-                    }
-                    let Some((_, types)) = parameters(kind).iter().find(|(name, _)| name == parameter_name) else {
+                    let known = parameters(kind).iter().find(|(name, _)| name == parameter_name).map(|(_, types)| *types);
+                    let Some(types) = known.or(EXTENSIONS.contains(&parameter_name.as_str()).then_some(&["string", "null"])) else {
                         return Err(format!("transport_params[0].{parameter_name}: not a parameter of this endpoint"));
                     };
+                    if parameter_value.as_str().is_some_and(|text| text.len() > LONGEST_PARAMETER) {
+                        return Err(format!("transport_params[0].{parameter_name}: at most {LONGEST_PARAMETER} characters"));
+                    }
                     if !type_ok(parameter_value, types) {
                         return Err(format!("transport_params[0].{parameter_name}: wrong type"));
                     }
@@ -364,20 +413,10 @@ pub fn patch(id: &str, kind: Kind, source_id: &str, body: &Value) -> (u16, Value
             let requested_time = seconds.parse::<f64>().unwrap_or(0.0) + nanoseconds.parse::<f64>().unwrap_or(0.0) / 1e9;
             // Absolute times are TAI.
             let when = if scheduled_mode.ends_with("absolute") { requested_time - 37.0 } else { now + requested_time };
-            let token = TOKEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            endpoint.pending = Some(token);
+            endpoint.pending = Some(Scheduled { when, mode: scheduled_mode.to_string() });
             endpoint.staged["activation"] = json!({"mode": scheduled_mode, "requested_time": requested, "activation_time": crate::tai(when.max(now))});
-            let (thread_id, thread_mode) = (id.to_string(), scheduled_mode.to_string());
-            std::thread::Builder::new().name("is07-activate".into()).spawn(move || {
-                let wait = (when - wbs_common::now_seconds()).max(0.0);
-                std::thread::sleep(Duration::from_secs_f64(wait.min(86_400.0)));
-                let mut endpoints = table().lock().unwrap();
-                if let Some(endpoint) = endpoints.get_mut(&thread_id) {
-                    if endpoint.pending == Some(token) {
-                        activate(&thread_id, endpoint, &thread_mode, wbs_common::now_seconds());
-                    }
-                }
-            }).ok();
+            start_activations();
+            NEW_ACTIVATION.notify_one();
             (202, endpoint.staged.clone())
         }
         _ => {
@@ -429,6 +468,10 @@ mod tests {
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"bogus": 1})).0, 400);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [{"connection_uri": 5}]})).0, 400);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"receiver_id": "nope"})).0, 400);
+        for wrong in [json!({"ext_other": "a"}), json!({"ext_is_07_source_id": {"a": 1}}), json!({"ext_is_07_source_id": "a".repeat(LONGEST_PARAMETER + 1)})] {
+            assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [wrong]})).0, 400);
+        }
+        assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"transport_params": [{"ext_is_07_source_id": "a"}]})).0, 200);
         assert_eq!(patch("t-ws-2", Kind::WebSocket, SOURCE, &json!({"receiver_id": SOURCE})).0, 200);
         assert_eq!(staged("t-ws-2", Kind::WebSocket, SOURCE)["receiver_id"], SOURCE);
         let (code, _) = patch("t-rx-2", Kind::Receiver, "", &json!({"activation": {"mode": "activate_scheduled_relative", "requested_time": "100:0"}}));
@@ -437,5 +480,34 @@ mod tests {
         assert_eq!(patch("t-rx-2", Kind::Receiver, "", &json!({"activation": {"mode": null}})).0, 200);
         assert_eq!(patch("t-rx-2", Kind::Receiver, "", &json!({"master_enable": true})).0, 200);
         assert!(staged("t-rx-2", Kind::Receiver, "")["transport_file"].is_object());
+    }
+
+    /// Gives the number of the threads of this process that wait for an activation.
+    #[cfg(target_os = "linux")]
+    fn activation_threads() -> usize {
+        std::fs::read_dir("/proc/self/task").unwrap().flatten().filter(|task| std::fs::read_to_string(task.path().join("comm")).is_ok_and(|name| name.trim() == "is07-activate")).count()
+    }
+
+    #[test]
+    fn many_scheduled_activations_use_one_thread_and_come_at_their_time() {
+        let schedule = |id: &str, time: &str| patch(id, Kind::Receiver, "", &json!({"master_enable": true, "activation": {"mode": "activate_scheduled_relative", "requested_time": time}})).0;
+        for _ in 0..50 {
+            assert_eq!(schedule("t-rx-3", "3000:0"), 202);
+            assert_eq!(patch("t-rx-3", Kind::Receiver, "", &json!({"activation": {"mode": null}})).0, 200);
+        }
+        assert_eq!(schedule("t-rx-3", "3000:0"), 202);
+        // an earlier one does not wait for the later one
+        assert_eq!(schedule("t-rx-4", "0:200000000"), 202);
+        std::thread::sleep(Duration::from_millis(100));
+        #[cfg(target_os = "linux")]
+        assert_eq!(activation_threads(), 1);
+        assert_eq!(activated_at("t-rx-4"), 0.0, "not before its time");
+        let started = std::time::Instant::now();
+        while activated_at("t-rx-4") == 0.0 && started.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(activated_at("t-rx-4") > 0.0);
+        assert_eq!(activated_at("t-rx-3"), 0.0);
+        assert_eq!(patch("t-rx-3", Kind::Receiver, "", &json!({"master_enable": true})).0, 423, "it still waits");
     }
 }

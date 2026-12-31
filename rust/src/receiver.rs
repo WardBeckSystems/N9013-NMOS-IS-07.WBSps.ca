@@ -9,6 +9,7 @@
 
 use serde_json::{json, Value};
 use std::io::ErrorKind;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -126,11 +127,8 @@ fn receive(generation: u64, transport: Value) {
             note(generation, |state| state.error = Some("no connection_uri / ext_is_07_source_id".into()));
             return;
         }
-        match tungstenite::connect(uri.as_str()) {
-            Ok((mut socket, _)) => {
-                if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_mut() {
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-                }
+        match open(&uri) {
+            Ok(mut socket) => {
                 note(generation, |state| { state.connected = true; state.error = None; });
                 let subscription = json!({"command": "subscription", "sources": [source_id]}).to_string();
                 let mut ok = socket.send(Message::text(subscription)).is_ok();
@@ -164,10 +162,36 @@ fn receive(generation: u64, transport: Value) {
                 let _ = socket.close(None);
                 note(generation, |state| state.connected = false);
             }
-            Err(error) => note(generation, |state| { state.connected = false; state.error = Some(error.to_string()); }),
+            Err(error) => note(generation, |state| { state.connected = false; state.error = Some(error); }),
         }
-        std::thread::sleep(Duration::from_secs(5));
+        // 5 seconds, or until another sender is picked: this thread then ends at once
+        for _ in 0..50 {
+            if GENERATION.load(Ordering::SeqCst) != generation || wbs_common::is_shutting_down() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
+}
+
+/// The most bytes of one message of a sender: a state is some hundred bytes.
+const LONGEST_MESSAGE: usize = 1024 * 1024;
+
+/// Opens the WebSocket of a sender: 3 seconds to connect and 5 to answer, then reads that wait 0.2 seconds.
+///
+/// Why: a host that does not answer kept the receive thread for minutes, also after another sender was picked.
+/// Errors: the address is not ws:// (this build has no TLS (Transport Layer Security)), or the host does not answer.
+fn open(uri: &str) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+    let host_and_port = uri.strip_prefix("ws://").ok_or("connection_uri: ws:// (wss:// is not supported)")?.split(['/', '?']).next().unwrap_or_default();
+    let with_port = if host_and_port.rsplit(']').next().is_some_and(|rest| rest.contains(':')) { host_and_port.to_string() } else { format!("{host_and_port}:80") };
+    let address = with_port.to_socket_addrs().map_err(|error| error.to_string())?.next().ok_or("connection_uri: no address")?;
+    let stream = TcpStream::connect_timeout(&address, Duration::from_secs(3)).map_err(|error| format!("connect: {error}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let limits = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(LONGEST_MESSAGE)).max_frame_size(Some(LONGEST_MESSAGE));
+    let (mut socket, _) = tungstenite::client::client_with_config(uri, stream, Some(limits)).map_err(|error| format!("WebSocket: {error}"))?;
+    let _ = socket.get_mut().set_read_timeout(Some(Duration::from_millis(200)));
+    Ok(socket)
 }
 
 /// The most bytes get_json() reads of one answer. Why: Tap #37, a node listing thousands of senders.
@@ -253,6 +277,15 @@ mod tests {
         assert!(pick(&json!({"sender_id": "nope", "connection_uri": "ws://x/"})).is_err());
         pick(&Value::Null).unwrap();
         assert_eq!(status()["active"], false);
+    }
+
+    #[test]
+    fn a_sender_that_does_not_answer_is_given_up() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let asked = Instant::now();
+        assert!(open(&format!("ws://{}/x", silent.local_addr().unwrap())).unwrap_err().starts_with("WebSocket"));
+        assert!(asked.elapsed() < Duration::from_secs(8), "{:?}", asked.elapsed());
+        assert!(open("wss://127.0.0.1/x").is_err() && open("ws://127.0.0.1:nothing/").is_err());
     }
 
     #[test]
