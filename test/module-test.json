@@ -2,6 +2,7 @@
   "views": [
     {"view": "discovery", "tab": "NMOS IS-07", "minModules": 1, "models": ["N9013"], "selectors": {"#dvIs07 > .is07-mod": 1}}
   ],
+  "checks": ["node SUB MODULE - NMOS-IS-07.WBSps.ca/test/page.test.mjs"],
   "rust": {"crates": ["wbs-is07"]},
   "api": [
     {"path": "/api/is07", "keys": ["node", "mqtt", "rev", "count", "subscribers", "tallies", "events", "wild", "rx"]}

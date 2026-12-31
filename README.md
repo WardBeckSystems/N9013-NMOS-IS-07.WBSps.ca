@@ -117,11 +117,15 @@ nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in 
 | `asked` | only the switched-on groups and paths |
 
 Under `asked`, the groups `TALLY`, `SIG`, `NDI` and `VISION MIXER` are on until somebody changes the set. An entry is a
-group or one exact path. Switch entries on the face (the IS-07 PUBLISH module), or:
+group or one exact path. A tally with no group (from an outside client) is switched by its path; the face lists it under
+NO GROUP. Switch entries on the face (the IS-07 PUBLISH module), or:
 
 ```sh
 curl -s localhost:8467/api/is07 -d '{"publish": ["COMS", "faders/3/level"], "unpublish": ["NDI"]}'
 ```
+
+The Tap checks who calls before this module gets the request: a program on this computer can change the set, and one on
+another computer needs the token of the Tap (`WBS_API_TOKEN`), as for each other POST.
 
 The set is saved in `is07-published.json`, beside `tap.json`. A tally that its group publishes stays published until
 the group is off.
