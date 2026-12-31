@@ -383,39 +383,7 @@ Hold the model number N9013 for 0.6 s: the board opens.
 <!-- made:use -->
 Open the XTM at [#discovery-4](https://xtm.wbsps.ca/#discovery-4). The [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap) must run on the same computer.
 
-**N9013 NMOS IS-07 Node**
-
-1. WATCH NODE turn green.
-2. PUSH CH ON at an M470F until lit.
-3. WATCH ON count the tallies that are on.
-4. WATCH WS turn green when a receiver connects.
-
-**N9013 NMOS IS-07 Tallies**
-
-1. PUSH CH ON at an M470F until lit.
-2. WATCH its line come in under its title.
-3. PUSH CH ON again to turn it off.
-4. WATCH its line go away.
-
-**N9013 NMOS IS-07 Pipe**
-
-1. PUSH CH ON at an M470F until lit.
-2. WATCH its line come in at the top.
-3. WATCH the time on the line.
-
-**N9013 NMOS IS-07 Wild**
-
-1. WATCH the list fill with outside tallies.
-2. PUSH RX on a line.
-3. WATCH RX light. The receiver follows it.
-
-**N9013 NMOS IS-07 Tally In**
-
-1. PUSH RX on a sender in WILD.
-2. WATCH CONNECTED turn green.
-3. WATCH the top line. Green means on.
-4. PUSH × to let the sender go.
-5. WATCH the lines go away.
+The steps of each job are in the [Manual](#manual).
 <!-- /made:use -->
 
 ## Controls
