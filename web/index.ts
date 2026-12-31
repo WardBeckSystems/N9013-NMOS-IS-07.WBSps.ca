@@ -45,6 +45,9 @@ interface Tally { path: string; label: string; group: string; value: unknown; ty
 /** The most lines of one page of PUBLISH. Why: with its own two lines, one page fills one module. */
 const PICK_LINES = 14;
 
+/** What PUBLISH calls the tallies that have no group: they can be switched on only one by one. Not a name that a group has. */
+const UNGROUPED = ' ';
+
 /** Tells if a value is "on": true, a number other than 0, or a text that is not empty. Why: only "on" tallies show. */
 const isOn = (value: unknown) => value === true || (typeof value === 'number' && value !== 0) || (typeof value === 'string' && value !== '');
 /** Gives a value as text (nothing for a boolean, 2 decimals for a number). Why: the lamp shows a boolean. */
@@ -67,6 +70,8 @@ export class Is07View {
   private pickGroup = '';
   /** The page of PUBLISH. */
   private pickPage = 0;
+  /** The key that takes the focus at the next draw, when a push took the pushed key away. */
+  private focusNext = '';
 
   /** Keeps the host element. Why: build() draws the view into it. */
   constructor(private element: HTMLElement) {}
@@ -90,6 +95,34 @@ export class Is07View {
    * Why: the poll runs while that element shows. A new element at each draw would not be watched.
    */
   private put(html: string): void {
+    const focused = this.focusedKey();
+    this.replace(html);
+    for (const selector of focused) {
+      this.element.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      if (this.element.contains(document.activeElement)) break;
+    }
+  }
+
+  /**
+   * Gives the selectors of the key that has the focus, the best first; none when the focus is not in the view.
+   *
+   * Why: each draw makes new keys, so a user of the keyboard lost the place at each change of a tally.
+   */
+  private focusedKey(): string[] {
+    const next = this.focusNext, active = document.activeElement as HTMLElement | null;
+    this.focusNext = '';
+    if (!active || !this.element.contains(active)) return [];
+    const selectors = next ? [next] : [];
+    for (const name of ['data-is07-publish', 'data-is07-group', 'data-is07-rx', 'data-kit', 'data-kit-open']) {
+      if (active.hasAttribute(name)) selectors.push(`[${name}="${CSS.escape(active.getAttribute(name)!)}"]`);
+    }
+    // a page key has another page in it after each push; at the last page the key of the other way takes the focus
+    if (active.matches('[data-is07-page]')) selectors.push(`[data-is07-page][aria-label="${active.getAttribute('aria-label')}"]`, '[data-is07-page]:enabled');
+    return selectors;
+  }
+
+  /** Puts the new modules in the place of the old ones. */
+  private replace(html: string): void {
     const template = document.createElement('template');
     template.innerHTML = html;
     const keep = this.element.querySelector('.is07-mod'), first = template.content.firstElementChild;
@@ -117,7 +150,12 @@ export class Is07View {
         void this.post(on ? { unpublish: [entry] } : { publish: [entry] });
         return;
       }
-      if (group !== undefined) { this.pickGroup = group; this.pickPage = 0; }
+      if (group !== undefined) {
+        // into a group: its ‹ key takes the focus; back to the list: the key of the group that was open
+        this.focusNext = `[data-is07-group="${group ? '' : CSS.escape(this.pickGroup)}"]`;
+        this.pickGroup = group;
+        this.pickPage = 0;
+      }
       else this.pickPage = Number(page);
       this.draw();
       return;
@@ -274,8 +312,8 @@ export class Is07View {
         `<button type="button" class="wbs-key dv-key${pressed ? ' dv-on' : ''}" data-is07-publish="${escapeMarkup(entry)}" aria-pressed="${pressed}"${locked ? ' disabled title="On with its group"' : ''}>${pressed ? 'ON' : 'OFF'}</button>`;
       const lines: (() => string)[] = [];
       if (this.pickGroup) {
-        const group = this.pickGroup, groupOn = entries.has(group);
-        publishRows.push(row(groupOn, group, '', `<button type="button" class="wbs-key dv-key" data-is07-group="" aria-label="All groups">‹</button>${switchKey(group, groupOn)}`));
+        const group = this.pickGroup === UNGROUPED ? '' : this.pickGroup, groupOn = !!group && entries.has(group);
+        publishRows.push(row(groupOn, group || 'NO GROUP', '', `<button type="button" class="wbs-key dv-key" data-is07-group="" aria-label="All groups">‹</button>${group ? switchKey(group, groupOn) : ''}`));
         for (const tally of all.filter((candidate) => candidate.group === group).sort((first, second) => first.path.localeCompare(second.path, undefined, { numeric: true }))) {
           const listed = groupOn || entries.has(tally.path);
           lines.push(() => row(listed, tally.label, '', switchKey(tally.path, listed, groupOn), tally.path));
@@ -283,9 +321,9 @@ export class Is07View {
       } else {
         publishRows.push(row(answer.published > 0, `${answer.published} PUB`, `of ${answer.count}`));
         const totals = new Map<string, number>();
-        for (const tally of all) if (tally.group) totals.set(tally.group, (totals.get(tally.group) ?? 0) + 1);
+        for (const tally of all) totals.set(tally.group || UNGROUPED, (totals.get(tally.group || UNGROUPED) ?? 0) + 1);
         for (const [group, total] of [...totals].sort(([first], [second]) => first.localeCompare(second))) {
-          lines.push(() => row(entries.has(group), group, `${total}`, `<button type="button" class="wbs-key dv-key" data-is07-group="${escapeMarkup(group)}" aria-label="Its tallies">›</button>${switchKey(group, entries.has(group))}`));
+          lines.push(() => row(entries.has(group), group === UNGROUPED ? 'NO GROUP' : group, `${total}`, `<button type="button" class="wbs-key dv-key" data-is07-group="${escapeMarkup(group)}" aria-label="Its tallies">›</button>${group === UNGROUPED ? '' : switchKey(group, entries.has(group))}`));
         }
       }
       const pages = Math.max(1, Math.ceil(lines.length / PICK_LINES));

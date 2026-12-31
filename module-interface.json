@@ -8,6 +8,7 @@
   },
   "takes": {
     "shell": [
+      "SUB",
       "src/core/escape-markup",
       "src/core/tap-base",
       "src/modules/foot-title",

@@ -78,3 +78,79 @@ fn entries(list: Option<&Value>) -> Result<Vec<String>, String> {
 pub fn plug() {
     wbs_plugin::register(&Is07);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Set in the process that a test starts for itself.
+    const CHILD: &str = "WBS_IS07_PLUGIN_TEST_CHILD";
+
+    /// Sends one POST /api/is07 and gives the answer.
+    fn post(body: Value) -> Value {
+        match Is07.post("/api/is07", &body.to_string()) {
+            Some(Ok(wbs_plugin::Reply::Json(200, text))) => serde_json::from_slice(&text).unwrap(),
+            _ => panic!("no answer to {body}"),
+        }
+    }
+
+    /// Gives how many tallies the node lists, and the paths that GET /api/is07 marks as listed.
+    fn listed() -> (u64, Vec<String>) {
+        let Some(Ok(wbs_plugin::Reply::Json(200, text))) = Is07.get("/api/is07", "since=0") else { panic!("no answer") };
+        let answer: Value = serde_json::from_slice(&text).unwrap();
+        let mut paths: Vec<String> = answer["tallies"].as_array().unwrap().iter().filter(|tally| tally["published"] == true).map(|tally| tally["path"].as_str().unwrap().into()).collect();
+        paths.sort();
+        (answer["published"].as_u64().unwrap(), paths)
+    }
+
+    /// In a process of its own: the mode is read one time from the environment, and the set is one for the process.
+    #[test]
+    fn a_post_switches_groups_and_paths_and_a_bad_one_changes_nothing() {
+        if std::env::var_os(CHILD).is_none() {
+            let folder = std::env::temp_dir().join(format!("wbs-is07-plugin-test-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "plugin::tests::a_post_switches_groups_and_paths_and_a_bad_one_changes_nothing", "--nocapture"])
+                .env(CHILD, "1")
+                .env("WBS_IS07_PUBLISH", "asked")
+                .env("WBS_CONFIG", folder.join("tap.json"))
+                .output()
+                .unwrap();
+            let saved = std::fs::read_to_string(folder.join("is07-published.json"));
+            std::fs::remove_dir_all(&folder).unwrap();
+            let text = String::from_utf8_lossy(&output.stdout).into_owned() + &String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success() && text.contains("1 passed"), "{text}");
+            // the next start of the Tap reads this file
+            let saved: Value = serde_json::from_str(&saved.expect("the set is saved beside tap.json")).unwrap();
+            assert_eq!(saved["entries"], json!(["NDI", "TALLY", "VISION MIXER", "faders/3/level"]));
+            return;
+        }
+        for (path, group) in [("coms/1/talk", "COMS"), ("coms/2/talk", "COMS"), ("faders/3/level", "FADERS"), ("loose", ""), ("sig/1", "SIG")] {
+            crate::set(path, path, group, json!(true), "test");
+        }
+        assert_eq!(listed(), (1, vec!["sig/1".into()]), "the starting groups");
+
+        let answer = post(json!({"publish": ["COMS", "faders/3/level", "loose"], "unpublish": ["SIG"]}));
+        assert_eq!(answer["publish"], json!({"mode": "asked", "entries": ["COMS", "NDI", "TALLY", "VISION MIXER", "faders/3/level", "loose"]}));
+        let four: Vec<String> = ["coms/1/talk", "coms/2/talk", "faders/3/level", "loose"].map(String::from).into();
+        assert_eq!(listed(), (4, four.clone()), "a tally with no group is listed by its path");
+
+        for bad in [json!({"publish": "SIG"}), json!({"publish": ["SIG", 3]}), json!({"publish": [""]}), json!({"publish": ["SIG"], "unpublish": "COMS"}), json!({"publish": [""], "unpublish": ["COMS"]})] {
+            assert!(post(bad.clone())["publish"]["error"].is_string(), "{bad} is refused");
+            assert_eq!(listed(), (4, four.clone()), "{bad} changed the set");
+        }
+        // a post of something else has no answer about the set
+        assert!(post(json!({"lamps": {}})).get("publish").is_none());
+
+        post(json!({"unpublish": ["COMS", "loose"]}));
+        assert_eq!(listed(), (1, vec!["faders/3/level".into()]));
+    }
+
+    #[test]
+    fn a_change_of_the_set_goes_into_the_log() {
+        assert!(Is07.quiet_post("/api/is07", r#"{"lamps":{}}"#));
+        assert!(!Is07.quiet_post("/api/is07", r#"{"publish":["SIG"]}"#));
+        assert!(!Is07.quiet_post("/api/is07", r#"{"unpublish":["SIG"]}"#));
+        assert!(!Is07.quiet_post("/api/is07", r#"{"rx":null}"#));
+    }
+}
