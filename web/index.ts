@@ -60,6 +60,9 @@ export class Is07View {
   private rev = 0;
   private answer: any = null;
   private key = '';
+  /** Tells if a poll runs, and if another one was asked for while it ran. */
+  private polling = false;
+  private pollAgain = false;
   /** The group that PUBLISH shows the tallies of ('' : the list of groups). */
   private pickGroup = '';
   /** The page of PUBLISH. */
@@ -128,13 +131,29 @@ export class Is07View {
   }
 
   /**
+   * Polls one time, or once more after the poll that runs now.
+   *
+   * Why: two polls at the same time can end out of order; the older answer then has the lower revision, which reads as a
+   * Tap that started again, and the tallies are cleared.
+   */
+  private async poll(): Promise<void> {
+    if (this.polling) { this.pollAgain = true; return; }
+    this.polling = true;
+    try {
+      do { this.pollAgain = false; await this.readChanges(); } while (this.pollAgain);
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /**
    * Reads the tallies changed since the last revision, then draws. The Tap answers at most 500 tallies at a time;
    * while it says `more`, the view asks again from the revision it gave (at most 100 pages, 50,000 tallies).
    *
    * Why: thousands of tallies exist; only the changes come in each poll, and a whole list in one answer was 2-5 megabytes
    * (XTM #42). A lower revision means that the Tap started again, and the view reads all again.
    */
-  private async poll(): Promise<void> {
+  private async readChanges(): Promise<void> {
     let answer: any = null;
     for (let pages = 0; pages < 100; pages++) {
       try {
@@ -257,7 +276,7 @@ export class Is07View {
       if (this.pickGroup) {
         const group = this.pickGroup, groupOn = entries.has(group);
         publishRows.push(row(groupOn, group, '', `<button type="button" class="wbs-key dv-key" data-is07-group="" aria-label="All groups">‹</button>${switchKey(group, groupOn)}`));
-        for (const tally of all.filter((candidate) => candidate.group === group).sort((first, second) => first.path.localeCompare(second.path))) {
+        for (const tally of all.filter((candidate) => candidate.group === group).sort((first, second) => first.path.localeCompare(second.path, undefined, { numeric: true }))) {
           const listed = groupOn || entries.has(tally.path);
           lines.push(() => row(listed, tally.label, '', switchKey(tally.path, listed, groupOn), tally.path));
         }
