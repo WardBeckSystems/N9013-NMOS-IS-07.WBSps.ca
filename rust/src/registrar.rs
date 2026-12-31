@@ -25,7 +25,7 @@ const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Why: the registrar, MQTT (Message Queuing Telemetry Transport) and WILD browse and advertise with it.
 pub fn mdns() -> Option<&'static mdns_sd::ServiceDaemon> {
     static DAEMON: OnceLock<Option<mdns_sd::ServiceDaemon>> = OnceLock::new();
-    DAEMON.get_or_init(|| mdns_sd::ServiceDaemon::new().map_err(|error| wbs_log::warn("IS-07", &format!("Bonjour off: {error}"))).ok()).as_ref()
+    DAEMON.get_or_init(|| wbs_net::service_daemon().map_err(|error| wbs_log::warn("IS-07", &format!("Bonjour off: {error}"))).ok()).as_ref()
 }
 
 /// A registry heard on Bonjour: its URL (Uniform Resource Locator) and its priority (lower is better).
