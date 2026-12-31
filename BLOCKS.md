@@ -41,7 +41,7 @@ flowchart LR
 | SIGNAL TALLIES | detector | Each 250 ms while heard: each MXL flow over -50 dBFS, held 1 s, last 2400 samples | – |
 | POSTED LAMPS | input | POST /api/is07 {lamps} from LOGIC or a script | – |
 | TALLY STORE | store | Boolean, number, string or enum per path, with revision and events (wbs-tally) | – |
-| PUBLISHED SET | filter | WBS_IS07_PUBLISH all (default) or asked: groups NDI, SIG, TALLY, VISION MIXER plus switched-on entries | – |
+| PUBLISHED SET | filter | WBS_IS07_PUBLISH all (default) or asked: groups NDI, SHOWS, SIG, TALLY, VISION MIXER plus switched-on entries | – |
 | WRITE GUARD | switch | PATCH and bulk POST need an allowed peer or token and an allowed web origin; WebSocket checks the origin | – |
 | IS-05 SENDERS | control | staged/active, immediate or scheduled activation, master_enable, bulk; 423 while pending | – |
 | IS-04 + EVENTS API | output | HTTP on :9013: node, sources, flows, senders, receivers; type and state of each source | – |

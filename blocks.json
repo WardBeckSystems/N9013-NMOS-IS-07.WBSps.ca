@@ -49,7 +49,7 @@
    "id": "published",
    "label": "PUBLISHED SET",
    "role": "filter",
-   "does": "WBS_IS07_PUBLISH all (default) or asked: groups NDI, SIG, TALLY, VISION MIXER plus switched-on entries",
+   "does": "WBS_IS07_PUBLISH all (default) or asked: groups NDI, SHOWS, SIG, TALLY, VISION MIXER plus switched-on entries",
    "parameters": []
   },
   {
