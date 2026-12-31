@@ -12,7 +12,7 @@ use serde_json::json;
 use std::io::{Read};
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use wbs_common::limit::{ConnectionLimit, MAXIMUM_CONNECTIONS};
 use wbs_common::response::Response;
 use wbs_common::guard;
@@ -51,6 +51,10 @@ pub fn serve() -> Option<u16> {
     })
 }
 
+/// The longest time for the head of the first request. Why: a caller that sends a part of it and waits holds one of the
+/// places of the node.
+const HEAD_TIME: Duration = Duration::from_secs(5);
+
 /// Serves one HTTP connection, request by request, until it closes. A WebSocket upgrade becomes an IS-07 WebSocket.
 ///
 /// Why: serve() starts one thread with it for each connection.
@@ -62,6 +66,9 @@ fn connection(stream: TcpStream) {
 /// `connection`, with the caller's address given. Why: a test gives an address of another machine.
 fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    // A caller that never reads must not hold its place for ever (its WebSocket too).
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let start = Instant::now();
     // Peek at the head. Leave a WebSocket's handshake for tungstenite to read.
     let mut peeked = vec![0u8; 16384];
     let head = loop {
@@ -72,7 +79,8 @@ fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
         if let Some(head_end) = peeked[..byte_count].windows(4).position(|window| window == b"\r\n\r\n") {
             break String::from_utf8_lossy(&peeked[..head_end]).to_string();
         }
-        if byte_count == peeked.len() {
+        // A part of a head stays in the socket, so each peek gives it again at once: the time ends the wait.
+        if byte_count == peeked.len() || start.elapsed() > HEAD_TIME {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -136,6 +144,23 @@ fn connection_from(mut stream: TcpStream, peer: Option<IpAddr>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A caller that sends one byte and waits loses its place, and a caller that never reads has a time limit.
+    #[test]
+    fn a_silent_caller_loses_its_place() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut caller = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (served, _) = listener.accept().unwrap();
+        let socket = served.try_clone().unwrap();
+        let place = std::thread::spawn(move || connection(served));
+        caller.write_all(b"G").unwrap();
+        let started = Instant::now();
+        while !place.is_finished() && started.elapsed() < HEAD_TIME * 3 {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(place.is_finished(), "the place is still held after {:?}", started.elapsed());
+        assert!(socket.write_timeout().unwrap().is_some());
+    }
     use std::io::Write;
     use crate::ids_of;
     use serde_json::Value;
