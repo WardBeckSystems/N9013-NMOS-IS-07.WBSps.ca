@@ -33,6 +33,7 @@ import { layoutFootTitles } from '../../src/modules/foot-title';
 import { mountToolkit } from '../../src/modules/nmos';
 import { tapBase } from '../../src/core/tap-base';
 import { escapeMarkup } from '../../src/core/escape-markup';
+import { ReceiptBook, receiptLines } from './receipts';
 
 /** The Tap's address. Why: the face reads and writes /api/is07 on the local Tap. */
 const DAEMON = tapBase();
@@ -72,6 +73,8 @@ export class Is07View {
   private pickPage = 0;
   /** The key that takes the focus at the next draw, when a push took the pushed key away. */
   private focusNext = '';
+  /** Who took each tally (receipts.ts); it has no report with an older Tap. */
+  private receipts = new ReceiptBook();
 
   /** Keeps the host element. Why: build() draws the view into it. */
   constructor(private element: HTMLElement) {}
@@ -113,7 +116,7 @@ export class Is07View {
     this.focusNext = '';
     if (!active || !this.element.contains(active)) return [];
     const selectors = next ? [next] : [];
-    for (const name of ['data-is07-publish', 'data-is07-group', 'data-is07-rx', 'data-kit', 'data-kit-open']) {
+    for (const name of ['data-is07-publish', 'data-is07-group', 'data-is07-rx', 'data-is07-remove', 'data-kit', 'data-kit-open']) {
       if (active.hasAttribute(name)) selectors.push(`[${name}="${CSS.escape(active.getAttribute(name)!)}"]`);
     }
     // a page key has another page in it after each push; at the last page the key of the other way takes the focus
@@ -160,6 +163,8 @@ export class Is07View {
       this.draw();
       return;
     }
+    const remove = (event.target as HTMLElement).closest<HTMLElement>('[data-is07-remove]');
+    if (remove) { void this.receipts.remove(DAEMON, remove.dataset.is07Remove!).then(() => this.draw()); return; }
     const button = (event.target as HTMLElement).closest<HTMLElement>('[data-is07-rx]');
     if (!button) return;
     const id = button.dataset.is07Rx!;
@@ -209,6 +214,8 @@ export class Is07View {
       if (!answer.more) break;
     }
     this.answer = answer;
+    // the book of receipts (issue 451): only from a Tap that answers
+    if (answer) await this.receipts.read(DAEMON);
     this.draw();
   }
 
@@ -220,7 +227,7 @@ export class Is07View {
   private draw(): void {
     const answer = this.answer;
     const on = [...this.tallies.values()].filter((tally) => isOn(tally.value));
-    const key = JSON.stringify([answer ? [answer.node, answer.mqtt, answer.subscribers, answer.rev, answer.wild, answer.rx, answer.events?.[0]?.at, answer.publish] : null, on.length, this.pickGroup, this.pickPage]);
+    const key = JSON.stringify([answer ? [answer.node, answer.mqtt, answer.subscribers, answer.rev, answer.wild, answer.rx, answer.events?.[0]?.at, answer.publish] : null, on.length, this.pickGroup, this.pickPage, receiptLines(this.receipts.report)]);
     if (answer && key === this.key) return;
     this.key = key;
     // A line of the IS-07's scribble card. Its square key is green while true ("if it glows it goes").
@@ -333,11 +340,14 @@ export class Is07View {
         `<button type="button" class="wbs-key dv-key" data-is07-page="${to}" aria-label="${name}"${to < 0 || to >= pages ? ' disabled' : ''}>${mark}</button>`;
       publishRows.push(row(false, `${page + 1} / ${pages}`, '', turn(page - 1, '‹', 'Page before') + turn(page + 1, '›', 'Next page')));
     }
+    // RECEIPTS: only when a tally has a receiver in the book of the Tap. The faults come first, each with REMOVE.
+    const receiptRows = receiptLines(this.receipts.report).map((line) => row(line.lit, line.name, escapeMarkup(line.words),
+      line.remove ? `<button type="button" class="dv-x" data-is07-remove="${escapeMarkup(line.remove)}" aria-label="${escapeMarkup(`Remove ${line.name} from the receipts`)}">×</button>` : '', line.title));
     // The NMOS TOOLKIT key under the node's lines (SUB MODULE - NMOS-IS-04.WBSps.ca/web/toolkit.ts through the shell; user,
     // 2026-12-09: "a button on an IS-12 and IS-07 module"). It is mounted again with each draw.
     this.put(moduleHtml('NODE', [...nodeRows, '<div class="is07-kit" data-nmos-kit></div>'], '', tab) + views + moduleHtml('PIPE', pipe, 'No change yet')
       + moduleHtml('WILD', wild, 'No IS-07 senders heard') + moduleHtml('TALLY IN', tallyInRows, 'RX a WILD sender, or IS-05')
-      + (publishRows.length ? moduleHtml('PUBLISH', publishRows) : ''));
+      + (publishRows.length ? moduleHtml('PUBLISH', publishRows) : '') + (receiptRows.length ? moduleHtml('RECEIPTS', receiptRows) : ''));
     const kit = this.element.querySelector<HTMLElement>('[data-nmos-kit]');
     if (kit) mountToolkit(kit);
   }

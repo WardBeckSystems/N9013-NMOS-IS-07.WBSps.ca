@@ -74,7 +74,7 @@ flowchart LR
 | Module | What it does | Live module | Archive document | Core code |
 |---|---|---|---|---|
 | **N9013 NMOS IS-07 Node** | EVERY TALLY AS AN NMOS EVENT | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
-| **N9013 NMOS IS-07 Tallies** | THE TALLIES OF ONE VIEW THAT ARE ON | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
+| **N9013 NMOS IS-07 Tallies** | THE TALLIES OF ONE BUCKET THAT ARE ON | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
 | **N9013 NMOS IS-07 Pipe** | THE LAST CHANGES OF THE TALLIES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
 | **N9013 NMOS IS-07 Wild** | THE TALLIES OF OTHER NODES | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
 | **N9013 NMOS IS-07 Tally In** | ONE TALLY FROM ANOTHER NODE | [#discovery-4](https://xtm.wbsps.ca/#discovery-4) | new module | [wbs-is07](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/tree/main/rust/src) |
@@ -173,10 +173,12 @@ The Audio Tap runs an NMOS node on port 9013. Each published tally is one sender
 | The first line shows NODE and is dark. | The install profile of the Tap does not permit it to announce on the network. | Install the Tap again with a profile that announces. |
 | WS stays dark after you connect a receiver. | The receiver cannot reach port 9013 of this computer. | Open port 9013 in the firewall. Then connect the receiver again. |
 | A tally is not in the list of the NMOS controller. | The Tap publishes only the groups that were switched on. | Look for the IS-07 PUBLISH module at the end of the tab. Push the key of the group there until it says ON. |
+| RECEIPTS shows a receiver with NOT RECEIVED or LOST. | The receiver did not confirm the last value of a tally within the wait, or its connection stopped without a close. | Look at the device: its power, its network and what it shows. Push × on the line only when the device is gone for good. |
 
 #### Good to know
 
 - IS-07 PUBLISH shows only when the Tap starts with WBS\_IS07\_PUBLISH=asked. Without that setting, all tallies are published.
+- A RECEIPTS module comes in when a tally has a receiver that the Tap knows, such as a tally lamp or a WebSocket receiver. It lists each receiver that did not confirm the last value, and counts the tallies that are RECEIVED, WAITING, NOT RECEIVED and SENT ONLY. Push × on a line to take away a receiver that will not come back.
 
 ### N9013 NMOS IS-07 Tallies
 
@@ -330,37 +332,6 @@ The Audio Tap has one IS-07 receiver. You connect it with RX in IS-07 WILD, or a
 | CONNECTED is lit, but the tally never changes. | You took the wrong sender. | Push ×, and pick the sender again by its name in IS-07 WILD. |
 <!-- /made:manual -->
 
-## Which tallies are published
-
-| `WBS_IS07_PUBLISH` | The NMOS node lists |
-|---|---|
-| `all` (the default) | every tally |
-| `asked` | only the switched-on groups and paths |
-
-Under `asked`, the groups `TALLY`, `SIG`, `NDI`, `VISION MIXER` and `SHOWS` are on until somebody changes the set.
-`SHOWS` holds the state of each show and the ON AIR tally of each venue (`venue/<name>/on_air`). Where a set was
-already saved before `SHOWS` existed, switch `SHOWS` on by hand. An entry is a
-group or one exact path. A tally with no group (from an outside client) is switched by its path; the face lists it under
-NO GROUP. Switch entries on the face (the IS-07 PUBLISH module), or:
-
-```sh
-curl -s localhost:8467/api/is07 -d '{"publish": ["COMS", "faders/3/level"], "unpublish": ["NDI"]}'
-```
-
-The Tap checks who calls before this module gets the request: a program on this computer can change the set, and one on
-another computer needs the token of the Tap (`WBS_API_TOKEN`), as for each other POST.
-
-The set is saved in `is07-published.json`, beside `tap.json`. A tally that its group publishes stays published until
-the group is off.
-
-Every tally stays in the store, on `/api/is07`, for SNMP and for the faces, and it comes back with the same ids. A
-tally that is not published:
-
-- has no source, flow or sender in IS-04, IS-05, the Events API's list, the registry or MQTT (its retained MQTT state
-  is cleared). A controller cannot ask for it over NMOS: switch it on in the Tap.
-- still answers a WebSocket subscription and `/x-nmos/events/v1.0/sources/{id}/state` and `/type`, so a receiver
-  connected before keeps working. An MQTT receiver gets nothing.
-
 ## Front
 
 <!-- made:front -->
@@ -492,7 +463,7 @@ Crate [`wbs-is07`](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/
 |---|---|
 | `fn plug()` | Registers the IS-07 plugin with the host. |
 | `fn status(since: u64, limit: usize) -> Value` | GET /api/is07: what the face draws (the tallies changed after `since`, the events, node, MQTT, WILD, TALLY IN). |
-| `fn devices() -> Vec<wbs_plugin::Device>` | Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each tally a source of it), the TALLY IN receiver and the MQTT client. |
+| `fn devices() -> Vec<wbs_plugin::Device>` | Gives IS-07's devices (GET /api/plugins): its NMOS node (:9013, IS-04 + IS-05 + IS-07 WebSocket, each published tally a source of it), the TALLY IN receiver … |
 | `fn live() -> bool` | Tells if the node serves: not when the install profile announces nothing (listen, local) or in a dry run. |
 | `fn start()` | Starts the module's threads: parameters, the node (and its registrar), MQTT, signal and WILD. |
 | `fn shutdown()` | Sends IS-07 "shutdown" for each tally to each subscriber, then waits 100 milliseconds. |
@@ -502,20 +473,23 @@ Crate [`wbs-is07`](https://github.com/WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca/
 | Export | File | What it is |
 |---|---|---|
 | `class Is07View` | [web/index.ts](web/index.ts) | The IS-07 view: NODE, one module for each view, PIPE, WILD and TALLY IN. |
+| `const FAULT_LINES` | [web/receipts.ts](web/receipts.ts) | The most fault lines on the module; the rest is a count. |
+| `receiptLines(report)` | [web/receipts.ts](web/receipts.ts) | Gives the lines of the RECEIPTS module: the faults first, then how many tallies are in each state. |
+| `class ReceiptBook` | [web/receipts.ts](web/receipts.ts) | The book of the Tap; null when the Tap has none or does not answer. |
 
-`data-*` handles (the code looks for them): `data-is07-group`, `data-is07-page`, `data-is07-publish`, `data-is07-rx`, `data-nmos-kit`.
+`data-*` handles (the code looks for them): `data-is07-group`, `data-is07-page`, `data-is07-publish`, `data-is07-remove`, `data-is07-rx`, `data-nmos-kit`.
 
-`data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-is07-skip`, `data-rack-break`, `data-rack-group`.
+`data-*` marks (the face writes them; the XTM's shell or CSS reads them): `data-is07-skip`, `data-kit`, `data-kit-open`, `data-rack-break`, `data-rack-group`.
 <!-- /made:hooks -->
 
 ## Build with it
 
 <!-- made:build -->
-The crate `wbs-is07` is a member of the workspace of the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap), where this repo is `modules/NMOS-IS-07.WBSps.ca`. It builds there, not alone. Another crate of the workspace uses it with:
+The crate `wbs-is07` is a member of the workspace of the [Ward-Beck Audio Tap](https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap), where this repo is `modules/SUB MODULE - NMOS-IS-07.WBSps.ca`. It builds there, and alone in a clone of this repository. Another crate of the workspace uses it with:
 
 ```toml
 [dependencies]
-wbs-is07 = { path = "../../NMOS-IS-07.WBSps.ca/rust" }
+wbs-is07 = { path = "../../SUB MODULE - NMOS-IS-07.WBSps.ca/rust" }
 ```
 
 The example [rust/examples/use_it.rs](rust/examples/use_it.rs):
@@ -538,6 +512,9 @@ fn main() {
 Build and test:
 
 ```sh
+cargo test --manifest-path rust/Cargo.toml
+cargo run --manifest-path rust/Cargo.toml --example use_it
+
 git clone --recurse-submodules https://github.com/WardBeckSystems/Ward-Beck-Audio-Tap && cd Ward-Beck-Audio-Tap
 cargo test -p wbs-is07
 cargo run -p wbs-is07 --example use_it
@@ -552,10 +529,10 @@ npm install && npx vite
 
 <!-- made:reuse -->
 - **As a Tap plugin**: `wbs-is07` plugs into the Audio Tap. Put it in the dependencies of `host/`; the host finds its `plug()`. Leave it out, and the Tap runs without it.
-- **As a face**: the XTM mounts this repo as `NMOS-IS-07.WBSps.ca/`. The face imports the parts that it shares (the module shell, the dot screens) from the `src/` of the XTM, so it runs inside the XTM or a page with that folder. The XTM uses it so (`src/views/discovery-view.ts`):
+- **As a face**: the XTM mounts this repo as `SUB MODULE - NMOS-IS-07.WBSps.ca/`. The face imports the parts that it shares (the module shell, the dot screens) from the `src/` of the XTM, so it runs inside the XTM or a page with that folder. The XTM uses it so (`src/views/discovery-view.ts`):
 
   ```ts
-  import { Is07View } from '../../NMOS-IS-07.WBSps.ca/web';
+  import { Is07View } from '../../SUB MODULE - NMOS-IS-07.WBSps.ca/web';
   ```
 - **Licence**: Apache 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)). Keep the notices. Ward-Beck Systems is a trademark; the licence does not cover the name.
 <!-- /made:reuse -->
@@ -569,6 +546,37 @@ The tests and the procedure by hand: [TEST.md](TEST.md). From the XTM's folder:
 node tools/module-test.mjs NMOS-IS-07.WBSps.ca
 ```
 <!-- /made:test -->
+
+## Which tallies are published
+
+| `WBS_IS07_PUBLISH` | The NMOS node lists |
+|---|---|
+| `all` (the default) | every tally |
+| `asked` | only the switched-on groups and paths |
+
+Under `asked`, the groups `TALLY`, `SIG`, `NDI`, `VISION MIXER` and `SHOWS` are on until somebody changes the set.
+`SHOWS` holds the state of each show and the ON AIR tally of each venue (`venue/<name>/on_air`). Where a set was
+already saved before `SHOWS` existed, switch `SHOWS` on by hand. An entry is a
+group or one exact path. A tally with no group (from an outside client) is switched by its path; the face lists it under
+NO GROUP. Switch entries on the face (the IS-07 PUBLISH module), or:
+
+```sh
+curl -s localhost:8467/api/is07 -d '{"publish": ["COMS", "faders/3/level"], "unpublish": ["NDI"]}'
+```
+
+The Tap checks who calls before this module gets the request: a program on this computer can change the set, and one on
+another computer needs the token of the Tap (`WBS_API_TOKEN`), as for each other POST.
+
+The set is saved in `is07-published.json`, beside `tap.json`. A tally that its group publishes stays published until
+the group is off.
+
+Every tally stays in the store, on `/api/is07`, for SNMP and for the faces, and it comes back with the same ids. A
+tally that is not published:
+
+- has no source, flow or sender in IS-04, IS-05, the Events API's list, the registry or MQTT (its retained MQTT state
+  is cleared). A controller cannot ask for it over NMOS: switch it on in the Tap.
+- still answers a WebSocket subscription and `/x-nmos/events/v1.0/sources/{id}/state` and `/type`, so a receiver
+  connected before keeps working. An MQTT receiver gets nothing.
 
 ## Use it in your own work
 
@@ -657,6 +665,9 @@ How a receiver confirms:
 | The TALLY LAMPS (X749) | The module declares each lamp with the tallies that it follows, and confirms `shown` while the lamp reports the light that it shows (`docs/TALLY-LAMPS.md` in the Tap) |
 | A module or a device of your own | `POST /api/is07/receipts {"owner": "my-panel", "receivers": [{"name": "door", "label": "DOOR", "can": "shown", "paths": ["faders/3/on_air"]}]}`, then `{"receipt": {"path": "faders/3/on_air", "receiver": "door", "value": true, "proof": "shown"}}` at each change. `{"remove": "my-panel"}` takes the receivers away |
 
+The face shows the book in a RECEIPTS module (`web/receipts.ts`), only while a tally has a receiver: the faults first,
+each with a × key that takes the receiver out of the book, then the count of tallies in each state.
+
 A WebSocket that closes with a Close frame leaves the book. One that falls silent is `not_received` until it comes
 back. The WebSocket receivers are not kept over a restart of the Tap.
 
@@ -681,6 +692,7 @@ back. The WebSocket receivers are not kept over a restart of the Tap.
 | `rust/examples/use_it.rs` | The example: a tally in, its IS-07 message out |
 | `rust/build.rs` | Writes the plugin's endpoint catalogue |
 | `web/index.ts` | The face: the NMOS IS-07 tab of DISCOVERY (`Is07View`) |
+| `web/receipts.ts` | The lines of the RECEIPTS module, and the reads of `/api/is07/receipts` |
 | `web/is07.css` | The face's styles |
 | `module.json` | The cards: model, name, engine and guide of each face |
 | `test/module-test.json` | The checks for `tools/module-test.mjs` (see [TEST.md](TEST.md)) |
