@@ -52,12 +52,14 @@
 //! - plugin.rs: the plugin that connects the crate to the Tap host.
 
 mod connection;
+mod follower;
 mod http;
 mod mqtt;
 mod node;
 mod parameters;
 mod plugin;
 mod published;
+mod receipt_route;
 mod registrar;
 mod receiver;
 mod signal;
@@ -170,6 +172,8 @@ pub fn start() {
     boot();
     // The parameter registry's tallies stay on also in a dry run (GET /api/is07 shows them).
     std::thread::Builder::new().name("is07-params".into()).spawn(parameters::run).ok();
+    // The receipts of the tallies settle with or without a node: the lamps and the screens answer through the API.
+    std::thread::Builder::new().name("is07-receipts".into()).spawn(receipt_route::run).ok();
     if !live() {
         // Listening stays on: the Tap still hears the wild tallies of other nodes (not in a dry run, as before).
         if wbs_common::profile::gates().receive && !wbs_common::dry_run() {

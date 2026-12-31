@@ -128,10 +128,9 @@ fn receive(generation: u64, transport: Value) {
             return;
         }
         match open(&uri) {
-            Ok(mut socket) => {
+            Ok((mut socket, takes_receipts)) => {
                 note(generation, |state| { state.connected = true; state.error = None; });
-                let subscription = json!({"command": "subscription", "sources": [source_id]}).to_string();
-                let mut ok = socket.send(Message::text(subscription)).is_ok();
+                let mut ok = socket.send(Message::text(subscription(&source_id, takes_receipts))).is_ok();
                 let mut health = Instant::now() - Duration::from_secs(5);
                 while ok && GENERATION.load(Ordering::SeqCst) == generation && !wbs_common::is_shutting_down() {
                     if health.elapsed() >= Duration::from_secs(5) {
@@ -143,12 +142,18 @@ fn receive(generation: u64, transport: Value) {
                         Ok(Message::Text(text)) => {
                             let Ok(message) = serde_json::from_str::<Value>(text.as_str()) else { continue };
                             match message["message_type"].as_str() {
-                                Some("state") if message["identity"]["source_id"] == source_id.as_str() => note(generation, |state| {
-                                    state.value = crate::value_of(&message["payload"]);
-                                    state.event_type = message["event_type"].as_str().unwrap_or("").into();
-                                    state.at = wbs_common::now_seconds();
-                                    state.received += 1;
-                                }),
+                                Some("state") if message["identity"]["source_id"] == source_id.as_str() => {
+                                    note(generation, |state| {
+                                        state.value = crate::value_of(&message["payload"]);
+                                        state.event_type = message["event_type"].as_str().unwrap_or("").into();
+                                        state.at = wbs_common::now_seconds();
+                                        state.received += 1;
+                                    });
+                                    // The state is shown now: say so to a sender that takes receipts.
+                                    if let Some(receipt) = receipt_command(takes_receipts, &message) {
+                                        ok = socket.send(Message::text(receipt)).is_ok();
+                                    }
+                                }
                                 Some("shutdown") | Some("reboot") => note(generation, |state| state.error = Some(format!("the sender said {}", message["message_type"].as_str().unwrap_or("")))),
                                 _ => {}
                             }
@@ -174,6 +179,24 @@ fn receive(generation: u64, transport: Value) {
     }
 }
 
+/// Gives the subscription command for source `source_id`. To a sender that takes receipts (`X-WBS-Receipts: 1` in
+/// its handshake answer, follower.rs) it names this receiver; to any other sender it is the plain IS-07 command.
+///
+/// Why: equipment of others must get nothing that the standard does not have (XTM (Ward-Beck XTM console) issue 451).
+fn subscription(source_id: &str, takes_receipts: bool) -> String {
+    let mut command = json!({"command": "subscription", "sources": [source_id]});
+    if takes_receipts {
+        command["receiver"] = json!({"name": crate::host_name(), "label": format!("TALLY IN · {}", crate::host_name())});
+    }
+    command.to_string()
+}
+
+/// Gives the `receipt` command for a state message that TALLY IN has shown, or None for a sender that does not take
+/// receipts. Why: nothing extra goes to a sender without the header.
+fn receipt_command(takes_receipts: bool, message: &Value) -> Option<String> {
+    takes_receipts.then(|| json!({"command": "receipt", "source_id": message["identity"]["source_id"], "origin_timestamp": message["timing"]["origin_timestamp"], "value": crate::value_of(&message["payload"])}).to_string())
+}
+
 /// The most bytes of one message of a sender: a state is some hundred bytes.
 const LONGEST_MESSAGE: usize = 1024 * 1024;
 
@@ -181,7 +204,7 @@ const LONGEST_MESSAGE: usize = 1024 * 1024;
 ///
 /// Why: a host that does not answer kept the receive thread for minutes, also after another sender was picked.
 /// Errors: the address is not ws:// (this build has no TLS (Transport Layer Security)), or the host does not answer.
-fn open(uri: &str) -> Result<tungstenite::WebSocket<TcpStream>, String> {
+fn open(uri: &str) -> Result<(tungstenite::WebSocket<TcpStream>, bool), String> {
     let host_and_port = uri.strip_prefix("ws://").ok_or("connection_uri: ws:// (wss:// is not supported)")?.split(['/', '?']).next().unwrap_or_default();
     let with_port = if host_and_port.rsplit(']').next().is_some_and(|rest| rest.contains(':')) { host_and_port.to_string() } else { format!("{host_and_port}:80") };
     let address = with_port.to_socket_addrs().map_err(|error| error.to_string())?.next().ok_or("connection_uri: no address")?;
@@ -189,9 +212,10 @@ fn open(uri: &str) -> Result<tungstenite::WebSocket<TcpStream>, String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let limits = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(LONGEST_MESSAGE)).max_frame_size(Some(LONGEST_MESSAGE));
-    let (mut socket, _) = tungstenite::client::client_with_config(uri, stream, Some(limits)).map_err(|error| format!("WebSocket: {error}"))?;
+    let (mut socket, answer) = tungstenite::client::client_with_config(uri, stream, Some(limits)).map_err(|error| format!("WebSocket: {error}"))?;
     let _ = socket.get_mut().set_read_timeout(Some(Duration::from_millis(200)));
-    Ok(socket)
+    let takes_receipts = answer.headers().get(crate::follower::HEADER).is_some_and(|value| value.as_bytes() == crate::follower::HEADER_VALUE.as_bytes());
+    Ok((socket, takes_receipts))
 }
 
 /// The most bytes get_json() reads of one answer. Why: Tap #37, a node listing thousands of senders.
@@ -266,6 +290,17 @@ fn each_item(reader: impl std::io::BufRead, mut take: impl FnMut(Value) -> Contr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_extra_goes_to_a_sender_without_the_header() {
+        let state = json!({"identity": {"source_id": "src-1"}, "timing": {"origin_timestamp": "38:500000000"}, "payload": {"value": 350, "scale": 100}, "message_type": "state"});
+        assert_eq!(serde_json::from_str::<Value>(&subscription("src-1", false)).unwrap(), json!({"command": "subscription", "sources": ["src-1"]}));
+        assert_eq!(receipt_command(false, &state), None);
+        let named: Value = serde_json::from_str(&subscription("src-1", true)).unwrap();
+        assert!(named["receiver"]["name"].is_string() && named["receiver"]["label"].as_str().unwrap().starts_with("TALLY IN"));
+        let receipt: Value = serde_json::from_str(&receipt_command(true, &state).unwrap()).unwrap();
+        assert_eq!(receipt, json!({"command": "receipt", "source_id": "src-1", "origin_timestamp": "38:500000000", "value": 3.5}));
+    }
 
     #[test]
     fn a_pick_is_an_is05_activation_and_null_lets_go() {

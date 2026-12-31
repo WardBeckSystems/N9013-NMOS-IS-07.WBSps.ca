@@ -2,7 +2,7 @@
 //! The plugin of IS-07: /api/is07. GET gives what the face draws (?since=rev: only the tallies changed after rev, at
 //! most 500 in one answer).
 //! POST takes the lamps and keys from the face (`{lamps}`), a TALLY IN pick (`{rx}`) or a change of the published set
-//! (`{publish, unpublish}`).
+//! (`{publish, unpublish}`). /api/is07/receipts serves the receipts of the tallies (receipt_route.rs).
 //!
 //! Why it is a separate file: the Tap host knows a module only through its Plugin. lib.rs re-exports plug(), and the
 //! host calls it.
@@ -31,10 +31,17 @@ impl Plugin for Is07 {
     /// Keeps the pages' lamp reports out of the host's log. Why: a lamp report is not a change. A TALLY IN pick ("rx")
     /// and a change of the published set go into the log.
     fn quiet_post(&self, path: &str, body: &str) -> bool {
+        // The receivers declare themselves and answer every few seconds: only REMOVE and the wait go into the log.
+        if path == crate::receipt_route::PATH {
+            return !["\"remove\"", "\"wait_seconds\""].iter().any(|key| body.contains(key));
+        }
         path == "/api/is07" && !["\"rx\"", "\"publish\"", "\"unpublish\""].iter().any(|key| body.contains(key))
     }
     /// Answers GET /api/is07[?since=rev][&limit=count] (at most 500 tallies in one answer). Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
+        if path == crate::receipt_route::PATH {
+            return Some(Ok(json_reply(&crate::receipt_route::get(query))));
+        }
         (path == "/api/is07").then(|| {
             let since = query_integer(query, "since", 0)?.max(0) as u64;
             let limit = query_integer(query, "limit", crate::PAGE_MAXIMUM as i64)?.max(1) as usize;
@@ -44,6 +51,9 @@ impl Plugin for Is07 {
     /// Answers POST /api/is07 (`{lamps}`, `{rx}` and `{publish, unpublish}`). Why: the face reports its lamps, picks
     /// the TALLY IN source and switches what the node publishes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
+        if path == crate::receipt_route::PATH {
+            return Some(loads_object(body).and_then(|request| crate::receipt_route::post(&request)).map(|answer| json_reply(&answer)));
+        }
         (path == "/api/is07").then(|| {
             let request = loads_object(body)?;
             let mut out = json!({});

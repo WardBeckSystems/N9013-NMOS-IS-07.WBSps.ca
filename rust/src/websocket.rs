@@ -11,6 +11,9 @@
 //! CORS (Cross-Origin Resource Sharing) does not cover a WebSocket, so a browser lets every page open one and read it. A
 //! receiver that is a program sends no Origin, or the node's own address, and is not refused.
 //!
+//! Receipts (follower.rs): a numbered ping follows each batch of states, and its pong confirms the batch. The
+//! handshake answer has the header `X-WBS-Receipts: 1`, and the command `receipt` says what a receiver has shown.
+//!
 //! Why it is a separate file: it is the WebSocket transport alone. node.rs accepts the connections and calls serve().
 
 use serde_json::{json, Value};
@@ -62,6 +65,9 @@ pub fn serve(stream: TcpStream) {
         let header = |name: &str| request.headers().get(name).map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
         let origin = header("origin");
         if guard::node_may_write(origin.as_deref(), header("host").as_deref(), guard::policy()) {
+            // This sender takes receipts (follower.rs): our own receivers then say what they have shown.
+            let mut response = response;
+            response.headers_mut().insert(crate::follower::HEADER, tungstenite::http::HeaderValue::from_static(crate::follower::HEADER_VALUE));
             return Ok(response);
         }
         refused.set(true);
@@ -81,30 +87,51 @@ pub fn serve(stream: TcpStream) {
         }
     };
     let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(100)));
-    wbs_log::information("IS-07", &format!("WebSocket receiver {peer} connected"));
     let changes = crate::listen();
     CONNECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut subs: HashSet<String> = HashSet::new();
     let mut health = Instant::now();
+    // The receiver in the book of the receipts (XTM (Ward-Beck XTM console) issue 451), and how the connection ended.
+    let mut follower = crate::follower::Follower::new(&peer);
+    wbs_log::information("IS-07", &format!("WebSocket receiver {peer} connected, in the receipts as {}", follower.name()));
+    let mut ended_properly = false;
     'connection: loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
                 if text.contains("\"health\"") {
                     health = Instant::now();
                 }
-                for out in command(text.as_str(), &mut subs) {
+                let answers = command(text.as_str(), &mut subs);
+                follower.command(text.as_str(), &subs);
+                for out in answers {
+                    follower.sent(&out);
                     if socket.send(Message::text(out)).is_err() {
                         break 'connection;
                     }
                 }
             }
-            Ok(Message::Close(_)) => break,
+            Ok(Message::Pong(payload)) => {
+                follower.pong(&payload);
+            }
+            Ok(Message::Close(_)) => {
+                ended_properly = true;
+                break;
+            }
             Ok(_) => {}
             Err(Error::Io(error)) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(_) => break,
         }
         while let Ok((source_id, message)) = changes.try_recv() {
-            if subs.contains(&source_id) && crate::node::sender_on(&source_id, false) && socket.send(Message::text(message.as_str())).is_err() {
+            if subs.contains(&source_id) && crate::node::sender_on(&source_id, false) {
+                follower.sent(message.as_str());
+                if socket.send(Message::text(message.as_str())).is_err() {
+                    break 'connection;
+                }
+            }
+        }
+        // A numbered ping follows each batch of states: its pong is the receipt of the batch.
+        if let Some(ping) = follower.ping() {
+            if socket.send(Message::Ping(ping.into())).is_err() {
                 break 'connection;
             }
         }
@@ -112,9 +139,12 @@ pub fn serve(stream: TcpStream) {
             // A shutdown message went through `changes` first (lib.rs shutdown).
             let _ = socket.close(None);
             let _ = socket.flush();
+            // The Tap that shuts down leaves properly; a receiver that went silent is lost.
+            ended_properly = wbs_common::is_shutting_down();
             break;
         }
     }
+    follower.end(ended_properly);
     CONNECTED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     wbs_log::information("IS-07", &format!("WebSocket receiver {peer} gone"));
 }
