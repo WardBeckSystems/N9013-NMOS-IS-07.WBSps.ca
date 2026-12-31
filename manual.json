@@ -1,0 +1,334 @@
+{
+  "modules": [
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Node",
+      "purpose": "This module sends the lamps, keys and parameters of the console as tallies to other equipment. NMOS IS-07 is the standard for events and tallies on a network. Use it to light a tally lamp in another room or on another make of equipment.",
+      "works": "The Audio Tap runs an NMOS node on port 9013. Each published tally is one sender on it: true while the lamp or key is on, or the value of a parameter. A receiver connects by WebSocket at ws://<computer>:9013/x-nmos/events/v1.0/ws. When the network has an MQTT (Message Queuing Telemetry Transport) broker, the Tap also sends the tallies there. The node registers with an NMOS registry, or it announces itself when there is none.",
+      "controls": [
+        {
+          "name": "REG or P2P",
+          "does": "Shows how the node is on the network. REG is registered, with the address of the registry. P2P is peer to peer, with the port. NODE in the dark means that it is not announced.",
+          "match": [
+            ".is07-row:nth-child(1)"
+          ]
+        },
+        {
+          "name": "WS",
+          "does": "Lights while a receiver is connected by WebSocket. RX gives the number of receivers.",
+          "match": [
+            ".is07-row:nth-child(2)",
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "MQTT",
+          "does": "Lights while the MQTT broker is connected, and shows its address. It shows “no broker” when there is none.",
+          "match": [
+            ".is07-row:nth-child(3)",
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "ON",
+          "does": "Shows how many tallies are on, and the total number.",
+          "match": [
+            ".is07-row:nth-child(4)",
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "TOOLKIT",
+          "does": "Installs, starts and stops the NMOS toolkit: a registry and the test tool of AMWA (Advanced Media Workflow Association) in Docker. It says INSTALL, LAUNCH, TOOLKIT or DOCKER, as the state is.",
+          "match": [
+            "[data-kit=\"go\"]",
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "REGISTRY and TESTING",
+          "where": "Shown only while the toolkit runs",
+          "does": "Open the pages of the toolkit."
+        }
+      ],
+      "tasks": [
+        {
+          "title": "send a tally to another device",
+          "steps": [
+            "Look at the first line. Wait until it shows REG or P2P in green.",
+            "Open the NMOS controller of your network.",
+            "Find the sender with the name of the lamp or key.",
+            "Connect that sender to the receiver of your device.",
+            "Push the key on the console and look at the device."
+          ],
+          "result": "WS lights, and the device follows the key."
+        },
+        {
+          "title": "connect a device that has no NMOS controller",
+          "steps": [
+            "Push the key on the console, and find its line in the tallies modules.",
+            "Hold the pointer on the line and read the source number.",
+            "Set the device to ws://<computer>:9013/x-nmos/events/v1.0/ws.",
+            "Set the source number in the device."
+          ],
+          "result": "WS shows one more RX, and the device follows the tally."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The first line shows NO TAP.",
+          "cause": "The Audio Tap does not run on this computer.",
+          "remedy": "Start the Ward-Beck Audio Tap on this computer. If you do not have it, push the NO TAP screen to download it."
+        },
+        {
+          "sign": "The first line shows NODE and is dark.",
+          "cause": "The install profile of the Tap does not permit it to announce on the network.",
+          "remedy": "Install the Tap again with a profile that announces."
+        },
+        {
+          "sign": "WS stays dark after you connect a receiver.",
+          "cause": "The receiver cannot reach port 9013 of this computer.",
+          "remedy": "Open port 9013 in the firewall. Then connect the receiver again."
+        },
+        {
+          "sign": "A tally is not in the list of the NMOS controller.",
+          "cause": "The Tap publishes only the groups that were switched on.",
+          "remedy": "Look for the IS-07 PUBLISH module at the end of the tab. Push the key of the group there until it says ON."
+        }
+      ],
+      "notes": [
+        "IS-07 PUBLISH shows only when the Tap starts with WBS_IS07_PUBLISH=asked. Without that setting, all tallies are published."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Tallies",
+      "purpose": "These modules show the tallies that are on now, one module for each bucket. Use them to see at a glance which microphones, keys and signals are active.",
+      "works": "Each lit lamp, pushed key and picked selection of the console is a tally. The Audio Tap keeps them all, and this module draws only those that are on. The title at the foot is IS-07 and the name of the bucket. A line comes when the tally goes on, and goes away when it goes off.",
+      "controls": [
+        {
+          "name": "Green titles",
+          "where": "Shown while a tally of a module is on",
+          "does": "Show the module that the lines below it belong to.",
+          "match": [
+            ".is07-head"
+          ]
+        },
+        {
+          "name": "List",
+          "does": "Shows one line for each tally that is on: the name of the key or lamp, and its value if it has one. Hold the pointer on a line to read its path, type and identifiers.",
+          "match": [
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "WS",
+          "does": "Lights while a receiver is connected by WebSocket.",
+          "match": [
+            ".is07-lamp:nth-child(1)"
+          ]
+        },
+        {
+          "name": "MQTT",
+          "does": "Lights while the MQTT (Message Queuing Telemetry Transport) broker is connected.",
+          "match": [
+            ".is07-lamp:nth-child(2)"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "see if a channel is on",
+          "steps": [
+            "Push CH ON at an M470F fader until it lights.",
+            "Look at the module of its bucket on this tab.",
+            "Find the line of the channel.",
+            "Push CH ON again."
+          ],
+          "result": "The line comes when the channel goes on, and goes away when it goes off."
+        },
+        {
+          "title": "read the identifiers of a tally",
+          "steps": [
+            "Set the lamp or key on.",
+            "Hold the pointer on its line.",
+            "Read the source and sender numbers."
+          ],
+          "result": "You have the numbers that a receiver needs."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The module of a bucket is not there.",
+          "cause": "No tally of that bucket is on.",
+          "remedy": "No action is necessary. The module comes with the first tally that goes on."
+        },
+        {
+          "sign": "A tally shows here, but the other device does not follow it.",
+          "cause": "The device is not connected, or it takes another source.",
+          "remedy": "Look at WS. Then compare the source number in the device with that of the line."
+        },
+        {
+          "sign": "A bucket has a second module with a number.",
+          "cause": "More than 16 lines are on.",
+          "remedy": "Read both modules. The number at the foot gives the order."
+        }
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Pipe",
+      "purpose": "This module shows the last eight changes of the tallies with their time. Use it to see that a key or lamp really gave a tally, and when.",
+      "works": "The Audio Tap writes down each change of a tally. The newest change is at the top, and the ninth goes away. A lit line is a tally that went on. A dark line is one that went off.",
+      "controls": [
+        {
+          "name": "List",
+          "does": "Shows the name of the tally, the time in hours, minutes and seconds, and the value if it has one. Hold the pointer on a line to read the path.",
+          "match": [
+            ".dv-m498-body"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "test a tally",
+          "steps": [
+            "Look at the top line of the list.",
+            "Push the key on the console.",
+            "Look for a new line at the top.",
+            "Push the key again."
+          ],
+          "result": "A lit line comes for on, and a dark line comes for off."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The list shows “No change yet”.",
+          "cause": "No tally changed since the Tap started.",
+          "remedy": "Push a key that lights, and look again."
+        },
+        {
+          "sign": "The change that you look for is not there.",
+          "cause": "More than eight changes came after it.",
+          "remedy": "Make the change again, and look at the list at once."
+        },
+        {
+          "sign": "The list moves too fast to read.",
+          "cause": "A signal lamp or a parameter changes all the time.",
+          "remedy": "Look at the module of the bucket for the state of one tally."
+        }
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Wild",
+      "purpose": "This module lists the tallies that other NMOS nodes send. Use it to bring the tally of another device into the Audio Tap.",
+      "works": "The Audio Tap finds the IS-07 senders of other nodes and reads their state. RX takes one of them into IS-07 TALLY IN. There is one receiver, so a new pick replaces the old one.",
+      "controls": [
+        {
+          "name": "List",
+          "does": "Shows each sender with its name, its transport (websocket or mqtt) and its value. A line lights while its tally is on. Hold the pointer on a line to read its address and where it was found.",
+          "match": [
+            ".dv-m498-body"
+          ]
+        },
+        {
+          "name": "RX",
+          "where": "On each line with the websocket transport",
+          "does": "Takes this sender into IS-07 TALLY IN. The key lights while it is taken. Push it again to let the sender go.",
+          "match": [
+            "[data-is07-rx]"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "follow the tally of another device",
+          "steps": [
+            "Set the tally on at the other device.",
+            "Find its line in the list.",
+            "Push RX on the line.",
+            "Look at IS-07 TALLY IN beside it."
+          ],
+          "result": "RX lights, and IS-07 TALLY IN shows CONNECTED."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The list shows “No IS-07 senders heard”.",
+          "cause": "No other node sends IS-07 tallies, or the network stops the announcement.",
+          "remedy": "Make sure that the device is in IS-04 NODES. If not, repair the network or the registry first."
+        },
+        {
+          "sign": "A line has no RX key.",
+          "cause": "That sender uses MQTT (Message Queuing Telemetry Transport), and this receiver takes only websocket.",
+          "remedy": "Pick the websocket sender of the same tally, if the device has one."
+        },
+        {
+          "sign": "RX does not light.",
+          "cause": "The other device refused the connection.",
+          "remedy": "Look at the second line of IS-07 TALLY IN for the cause."
+        }
+      ],
+      "notes": [
+        "The list has room for 200 senders."
+      ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Tally In",
+      "purpose": "This module shows one tally from another device, live. Use it to see that the tally arrives before you depend on it.",
+      "works": "The Audio Tap has one IS-07 receiver. You connect it with RX in IS-07 WILD, or an NMOS controller connects it over IS-05. The Tap first reads the state, then follows each change. When the connection stops, the Tap tries again after 5 s.",
+      "controls": [
+        {
+          "name": "Tally line",
+          "where": "Shown while a sender is connected",
+          "does": "Shows the name of the sender and its value. It lights while the tally is on."
+        },
+        {
+          "name": "CONNECTED or WAITING",
+          "where": "Shown while a sender is connected",
+          "does": "Lights while the connection is good, and shows how many changes were heard. WAITING shows the cause."
+        },
+        {
+          "name": "×",
+          "where": "Shown while a sender is connected",
+          "does": "Lets the sender go.",
+          "match": [
+            "[data-is07-rx=\"\"]"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "make sure that an outside tally arrives",
+          "steps": [
+            "Push RX on the sender in IS-07 WILD.",
+            "Wait until the second line shows CONNECTED.",
+            "Set the tally on at the other device.",
+            "Look at the first line.",
+            "Push × when you do not need it."
+          ],
+          "result": "The first line lights and goes dark with the other device."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The module shows “RX a WILD sender, or IS-05”.",
+          "cause": "No sender is picked.",
+          "remedy": "Push RX on a line in IS-07 WILD."
+        },
+        {
+          "sign": "The second line stays at WAITING.",
+          "cause": "The other device does not answer at its address.",
+          "remedy": "Read the cause on the line. Then make sure that this computer can reach the device."
+        },
+        {
+          "sign": "CONNECTED is lit, but the tally never changes.",
+          "cause": "You took the wrong sender.",
+          "remedy": "Push ×, and pick the sender again by its name in IS-07 WILD."
+        }
+      ]
+    }
+  ]
+}

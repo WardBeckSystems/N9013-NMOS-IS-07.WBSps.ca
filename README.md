@@ -109,6 +109,222 @@ AMWA nmos-testing (in a network namespace of its own, so that no other node on t
 47 pass, IS-05-01 57 pass, IS-07-01 17 pass, none failing. Under `WBS_DRY_RUN`, or when the install profile announces
 nothing (listen, local), the Tap serves no node (`WBS_IS07_LIVE=1` serves it in all cases).
 
+## Manual
+
+<!-- made:manual -->
+The same manual is in the console: put the pointer on the module and press **?**.
+
+- N9013 NMOS IS-07 Node
+- N9013 NMOS IS-07 Tallies
+- N9013 NMOS IS-07 Pipe
+- N9013 NMOS IS-07 Wild
+- N9013 NMOS IS-07 Tally In
+
+### N9013 NMOS IS-07 Node
+
+#### What it is for
+
+This module sends the lamps, keys and parameters of the console as tallies to other equipment. NMOS IS-07 is the standard for events and tallies on a network. Use it to light a tally lamp in another room or on another make of equipment.
+
+#### How it works
+
+The Audio Tap runs an NMOS node on port 9013. Each published tally is one sender on it: true while the lamp or key is on, or the value of a parameter. A receiver connects by WebSocket at ws://\<computer>:9013/x-nmos/events/v1.0/ws. When the network has an MQTT (Message Queuing Telemetry Transport) broker, the Tap also sends the tallies there. The node registers with an NMOS registry, or it announces itself when there is none.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **REG or P2P** | Shows how the node is on the network. REG is registered, with the address of the registry. P2P is peer to peer, with the port. NODE in the dark means that it is not announced. |
+| 2 | **WS** | Lights while a receiver is connected by WebSocket. RX gives the number of receivers. |
+| 3 | **MQTT** | Lights while the MQTT broker is connected, and shows its address. It shows “no broker” when there is none. |
+| 4 | **ON** | Shows how many tallies are on, and the total number. |
+| 5 | **TOOLKIT** | Installs, starts and stops the NMOS toolkit: a registry and the test tool of AMWA (Advanced Media Workflow Association) in Docker. It says INSTALL, LAUNCH, TOOLKIT or DOCKER, as the state is. |
+| 6 | **REGISTRY and TESTING** | Shown only while the toolkit runs. Open the pages of the toolkit. |
+
+#### How to send a tally to another device
+
+1. Look at the first line. Wait until it shows REG or P2P in green.
+2. Open the NMOS controller of your network.
+3. Find the sender with the name of the lamp or key.
+4. Connect that sender to the receiver of your device.
+5. Push the key on the console and look at the device.
+
+**Result:** WS lights, and the device follows the key.
+
+#### How to connect a device that has no NMOS controller
+
+1. Push the key on the console, and find its line in the tallies modules.
+2. Hold the pointer on the line and read the source number.
+3. Set the device to ws://\<computer>:9013/x-nmos/events/v1.0/ws.
+4. Set the source number in the device.
+
+**Result:** WS shows one more RX, and the device follows the tally.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The first line shows NO TAP. | The Audio Tap does not run on this computer. | Start the Ward-Beck Audio Tap on this computer. If you do not have it, push the NO TAP screen to download it. |
+| The first line shows NODE and is dark. | The install profile of the Tap does not permit it to announce on the network. | Install the Tap again with a profile that announces. |
+| WS stays dark after you connect a receiver. | The receiver cannot reach port 9013 of this computer. | Open port 9013 in the firewall. Then connect the receiver again. |
+| A tally is not in the list of the NMOS controller. | The Tap publishes only the groups that were switched on. | Look for the IS-07 PUBLISH module at the end of the tab. Push the key of the group there until it says ON. |
+
+#### Good to know
+
+- IS-07 PUBLISH shows only when the Tap starts with WBS\_IS07\_PUBLISH=asked. Without that setting, all tallies are published.
+
+### N9013 NMOS IS-07 Tallies
+
+#### What it is for
+
+These modules show the tallies that are on now, one module for each bucket. Use them to see at a glance which microphones, keys and signals are active.
+
+#### How it works
+
+Each lit lamp, pushed key and picked selection of the console is a tally. The Audio Tap keeps them all, and this module draws only those that are on. The title at the foot is IS-07 and the name of the bucket. A line comes when the tally goes on, and goes away when it goes off.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **Green titles** | Shown while a tally of a module is on. Show the module that the lines below it belong to. |
+| 2 | **List** | Shows one line for each tally that is on: the name of the key or lamp, and its value if it has one. Hold the pointer on a line to read its path, type and identifiers. |
+| 3 | **WS** | Lights while a receiver is connected by WebSocket. |
+| 4 | **MQTT** | Lights while the MQTT (Message Queuing Telemetry Transport) broker is connected. |
+
+#### How to see if a channel is on
+
+1. Push CH ON at an M470F fader until it lights.
+2. Look at the module of its bucket on this tab.
+3. Find the line of the channel.
+4. Push CH ON again.
+
+**Result:** The line comes when the channel goes on, and goes away when it goes off.
+
+#### How to read the identifiers of a tally
+
+1. Set the lamp or key on.
+2. Hold the pointer on its line.
+3. Read the source and sender numbers.
+
+**Result:** You have the numbers that a receiver needs.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The module of a bucket is not there. | No tally of that bucket is on. | No action is necessary. The module comes with the first tally that goes on. |
+| A tally shows here, but the other device does not follow it. | The device is not connected, or it takes another source. | Look at WS. Then compare the source number in the device with that of the line. |
+| A bucket has a second module with a number. | More than 16 lines are on. | Read both modules. The number at the foot gives the order. |
+
+### N9013 NMOS IS-07 Pipe
+
+#### What it is for
+
+This module shows the last eight changes of the tallies with their time. Use it to see that a key or lamp really gave a tally, and when.
+
+#### How it works
+
+The Audio Tap writes down each change of a tally. The newest change is at the top, and the ninth goes away. A lit line is a tally that went on. A dark line is one that went off.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **List** | Shows the name of the tally, the time in hours, minutes and seconds, and the value if it has one. Hold the pointer on a line to read the path. |
+
+#### How to test a tally
+
+1. Look at the top line of the list.
+2. Push the key on the console.
+3. Look for a new line at the top.
+4. Push the key again.
+
+**Result:** A lit line comes for on, and a dark line comes for off.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The list shows “No change yet”. | No tally changed since the Tap started. | Push a key that lights, and look again. |
+| The change that you look for is not there. | More than eight changes came after it. | Make the change again, and look at the list at once. |
+| The list moves too fast to read. | A signal lamp or a parameter changes all the time. | Look at the module of the bucket for the state of one tally. |
+
+### N9013 NMOS IS-07 Wild
+
+#### What it is for
+
+This module lists the tallies that other NMOS nodes send. Use it to bring the tally of another device into the Audio Tap.
+
+#### How it works
+
+The Audio Tap finds the IS-07 senders of other nodes and reads their state. RX takes one of them into IS-07 TALLY IN. There is one receiver, so a new pick replaces the old one.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **List** | Shows each sender with its name, its transport (websocket or mqtt) and its value. A line lights while its tally is on. Hold the pointer on a line to read its address and where it was found. |
+| 2 | **RX** | On each line with the websocket transport. Takes this sender into IS-07 TALLY IN. The key lights while it is taken. Push it again to let the sender go. |
+
+#### How to follow the tally of another device
+
+1. Set the tally on at the other device.
+2. Find its line in the list.
+3. Push RX on the line.
+4. Look at IS-07 TALLY IN beside it.
+
+**Result:** RX lights, and IS-07 TALLY IN shows CONNECTED.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The list shows “No IS-07 senders heard”. | No other node sends IS-07 tallies, or the network stops the announcement. | Make sure that the device is in IS-04 NODES. If not, repair the network or the registry first. |
+| A line has no RX key. | That sender uses MQTT (Message Queuing Telemetry Transport), and this receiver takes only websocket. | Pick the websocket sender of the same tally, if the device has one. |
+| RX does not light. | The other device refused the connection. | Look at the second line of IS-07 TALLY IN for the cause. |
+
+#### Good to know
+
+- The list has room for 200 senders.
+
+### N9013 NMOS IS-07 Tally In
+
+#### What it is for
+
+This module shows one tally from another device, live. Use it to see that the tally arrives before you depend on it.
+
+#### How it works
+
+The Audio Tap has one IS-07 receiver. You connect it with RX in IS-07 WILD, or an NMOS controller connects it over IS-05. The Tap first reads the state, then follows each change. When the connection stops, the Tap tries again after 5 s.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **Tally line** | Shown while a sender is connected. Shows the name of the sender and its value. It lights while the tally is on. |
+| 2 | **CONNECTED or WAITING** | Shown while a sender is connected. Lights while the connection is good, and shows how many changes were heard. WAITING shows the cause. |
+| 3 | **×** | Shown while a sender is connected. Lets the sender go. |
+
+#### How to make sure that an outside tally arrives
+
+1. Push RX on the sender in IS-07 WILD.
+2. Wait until the second line shows CONNECTED.
+3. Set the tally on at the other device.
+4. Look at the first line.
+5. Push × when you do not need it.
+
+**Result:** The first line lights and goes dark with the other device.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The module shows “RX a WILD sender, or IS-05”. | No sender is picked. | Push RX on a line in IS-07 WILD. |
+| The second line stays at WAITING. | The other device does not answer at its address. | Read the cause on the line. Then make sure that this computer can reach the device. |
+| CONNECTED is lit, but the tally never changes. | You took the wrong sender. | Push ×, and pick the sender again by its name in IS-07 WILD. |
+<!-- /made:manual -->
+
 ## Which tallies are published
 
 | `WBS_IS07_PUBLISH` | The NMOS node lists |
