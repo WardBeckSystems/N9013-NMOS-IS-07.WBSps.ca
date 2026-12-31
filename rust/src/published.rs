@@ -21,8 +21,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::Tally;
 
 /// The groups that are on under `asked` until somebody changes the set: the lamps a controller most often wants.
+/// `SHOWS` holds the state of each show and of each venue: the ON AIR light of a venue follows it (XTM (Ward-Beck XTM
+/// console) #450).
 /// The groups that hold many settings (`XTALLY`, `VMIX`, `COMS`, the faders) start off.
-pub const STARTING_GROUPS: [&str; 4] = ["NDI", "SIG", "TALLY", "VISION MIXER"];
+pub const STARTING_GROUPS: [&str; 5] = ["NDI", "SHOWS", "SIG", "TALLY", "VISION MIXER"];
 /// The most entries the set holds. Why: the store holds at most this many tallies.
 const ENTRIES_MAXIMUM: usize = 32_000;
 /// The longest entry, in bytes. Why: the store refuses a longer path.

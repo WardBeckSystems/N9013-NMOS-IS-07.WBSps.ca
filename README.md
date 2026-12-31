@@ -332,7 +332,9 @@ The Audio Tap has one IS-07 receiver. You connect it with RX in IS-07 WILD, or a
 | `all` (the default) | every tally |
 | `asked` | only the switched-on groups and paths |
 
-Under `asked`, the groups `TALLY`, `SIG`, `NDI` and `VISION MIXER` are on until somebody changes the set. An entry is a
+Under `asked`, the groups `TALLY`, `SIG`, `NDI`, `VISION MIXER` and `SHOWS` are on until somebody changes the set.
+`SHOWS` holds the state of each show and the ON AIR tally of each venue (`venue/<name>/on_air`). Where a set was
+already saved before `SHOWS` existed, switch `SHOWS` on by hand. An entry is a
 group or one exact path. A tally with no group (from an outside client) is switched by its path; the face lists it under
 NO GROUP. Switch entries on the face (the IS-07 PUBLISH module), or:
 

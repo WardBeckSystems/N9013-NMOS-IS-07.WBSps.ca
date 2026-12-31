@@ -122,7 +122,7 @@ mod tests {
             assert!(output.status.success() && text.contains("1 passed"), "{text}");
             // the next start of the Tap reads this file
             let saved: Value = serde_json::from_str(&saved.expect("the set is saved beside tap.json")).unwrap();
-            assert_eq!(saved["entries"], json!(["NDI", "TALLY", "VISION MIXER", "faders/3/level"]));
+            assert_eq!(saved["entries"], json!(["NDI", "SHOWS", "TALLY", "VISION MIXER", "faders/3/level"]));
             return;
         }
         for (path, group) in [("coms/1/talk", "COMS"), ("coms/2/talk", "COMS"), ("faders/3/level", "FADERS"), ("loose", ""), ("sig/1", "SIG")] {
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(listed(), (1, vec!["sig/1".into()]), "the starting groups");
 
         let answer = post(json!({"publish": ["COMS", "faders/3/level", "loose"], "unpublish": ["SIG"]}));
-        assert_eq!(answer["publish"], json!({"mode": "asked", "entries": ["COMS", "NDI", "TALLY", "VISION MIXER", "faders/3/level", "loose"]}));
+        assert_eq!(answer["publish"], json!({"mode": "asked", "entries": ["COMS", "NDI", "SHOWS", "TALLY", "VISION MIXER", "faders/3/level", "loose"]}));
         let four: Vec<String> = ["coms/1/talk", "coms/2/talk", "faders/3/level", "loose"].map(String::from).into();
         assert_eq!(listed(), (4, four.clone()), "a tally with no group is listed by its path");
 
