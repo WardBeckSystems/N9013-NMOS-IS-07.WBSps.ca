@@ -1,7 +1,7 @@
 [package]
 name = "wbs-is07"
 description = "NMOS IS-07: the console's lamps and keys as AMWA IS-07 tally events (WebSocket + MQTT), its own IS-04 node, and the IS-07 sources out there"
-version = "26.12.22"
+version = "26.12.30"
 edition = "2021"
 license = "Apache-2.0"
 publish = false
