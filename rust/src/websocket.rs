@@ -42,7 +42,7 @@ pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
         }
         Some("health") => {
             let timestamp = request["timestamp"].clone();
-            vec![json!({"message_type": "health", "timing": {"origin_timestamp": timestamp, "creation_timestamp": crate::tai(wbs_common::now_f64())}}).to_string()]
+            vec![json!({"message_type": "health", "timing": {"origin_timestamp": timestamp, "creation_timestamp": crate::tai(wbs_common::now_seconds())}}).to_string()]
         }
         _ => vec![],
     }
@@ -81,7 +81,7 @@ pub fn serve(stream: TcpStream) {
         }
     };
     let _ = socket.get_ref().set_read_timeout(Some(Duration::from_millis(100)));
-    wbs_log::info("IS-07", &format!("WebSocket receiver {peer} connected"));
+    wbs_log::information("IS-07", &format!("WebSocket receiver {peer} connected"));
     let changes = crate::listen();
     CONNECTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut subs: HashSet<String> = HashSet::new();
@@ -116,7 +116,7 @@ pub fn serve(stream: TcpStream) {
         }
     }
     CONNECTED.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-    wbs_log::info("IS-07", &format!("WebSocket receiver {peer} gone"));
+    wbs_log::information("IS-07", &format!("WebSocket receiver {peer} gone"));
 }
 
 #[cfg(test)]

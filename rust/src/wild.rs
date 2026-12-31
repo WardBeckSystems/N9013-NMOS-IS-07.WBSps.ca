@@ -195,7 +195,7 @@ pub fn run_wild() {
         if wbs_common::is_shutting_down() {
             return;
         }
-        if wbs_common::now_f64() - crate::state().lock().unwrap().watched_at > 10.0 {
+        if wbs_common::now_seconds() - crate::state().lock().unwrap().watched_at > 10.0 {
             continue;
         }
         let (nodes, queries) = {

@@ -142,7 +142,7 @@ fn browse() {
         if let mdns_sd::ServiceEvent::ServiceResolved(service) = event {
             if let Some(ip) = service.get_addresses_v4().into_iter().find(|address| !address.is_loopback()) {
                 let heard = (ip.to_string(), service.get_port());
-                wbs_log::info("IS-07", &format!("MQTT broker heard: {}:{}", heard.0, heard.1));
+                wbs_log::information("IS-07", &format!("MQTT broker heard: {}:{}", heard.0, heard.1));
                 *HEARD.lock().unwrap() = Some(heard);
             }
         }
@@ -152,7 +152,7 @@ fn browse() {
 /// Sets the connected flag, and the time when it changed. Why: the MQTT senders' version follows each change.
 fn set_connected(on: bool) {
     if CONNECTED.swap(on, Ordering::Relaxed) != on {
-        *SINCE.lock().unwrap() = wbs_common::now_f64();
+        *SINCE.lock().unwrap() = wbs_common::now_seconds();
     }
 }
 
@@ -203,7 +203,7 @@ fn session(host: &str, port: u16) -> Result<(), String> {
     let mut in_step = None;
     set_connected(true);
     *ERROR.lock().unwrap() = None;
-    wbs_log::info("IS-07", &format!("MQTT broker {host}:{port} connected"));
+    wbs_log::information("IS-07", &format!("MQTT broker {host}:{port} connected"));
     let mut ping = Instant::now();
     let mut sink = [0u8; 512];
     loop {

@@ -360,7 +360,7 @@ pub(crate) fn registrar() {
         if !crate::live() {
             if let Some(url) = current.take() {
                 let _ = agent.delete(&format!("{url}/x-nmos/registration/v1.3/resource/nodes/{}", node_id())).call();
-                wbs_log::info("IS-07", &format!("node left {url}: the profile announces nothing"));
+                wbs_log::information("IS-07", &format!("node left {url}: the profile announces nothing"));
             }
             registration.forget();
             *REGISTERED.lock().unwrap() = None;
@@ -393,7 +393,7 @@ pub(crate) fn registrar() {
         if ok {
             failed.clear();
             if REGISTERED.lock().unwrap().as_deref() != Some(url.as_str()) {
-                wbs_log::info("IS-07", &format!("node registered with {url}"));
+                wbs_log::information("IS-07", &format!("node registered with {url}"));
             }
             *REGISTERED.lock().unwrap() = Some(url.clone());
         } else {

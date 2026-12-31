@@ -8,7 +8,7 @@
 //! host calls it.
 
 use serde_json::{json, Value};
-use wbs_plugin::reply::{loads_obj, qs_int};
+use wbs_plugin::reply::{loads_object, query_integer};
 use wbs_plugin::{json_reply, Plugin, RouteResult};
 
 /// The IS-07 plugin. Why: the Tap host calls its routes, its devices and its start.
@@ -36,8 +36,8 @@ impl Plugin for Is07 {
     /// Answers GET /api/is07[?since=rev][&limit=count] (at most 500 tallies in one answer). Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
-            let since = qs_int(query, "since", 0)?.max(0) as u64;
-            let limit = qs_int(query, "limit", crate::PAGE_MAXIMUM as i64)?.max(1) as usize;
+            let since = query_integer(query, "since", 0)?.max(0) as u64;
+            let limit = query_integer(query, "limit", crate::PAGE_MAXIMUM as i64)?.max(1) as usize;
             Ok(json_reply(&crate::status(since, limit)))
         })
     }
@@ -45,7 +45,7 @@ impl Plugin for Is07 {
     /// the TALLY IN source and switches what the node publishes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
-            let request = loads_obj(body)?;
+            let request = loads_object(body)?;
             let mut out = json!({});
             if let Some(lamps) = request.get("lamps").and_then(|lamps| lamps.as_object()) {
                 out["changed"] = json!(crate::lamps(lamps));

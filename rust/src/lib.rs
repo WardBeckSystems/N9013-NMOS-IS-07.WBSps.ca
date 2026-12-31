@@ -83,7 +83,7 @@ use std::time::Duration;
 /// Why: the face polls it. Each call also marks the face as watched (lazy signal and WILD).
 pub fn status(since: u64, limit: usize) -> Value {
     let published = published::current();
-    let now = wbs_common::now_f64();
+    let now = wbs_common::now_seconds();
     let mut store = state().lock().unwrap();
     store.watched_at = now;
     let (mut tallies, rev, more) = page(&store.tallies, since, limit, store.rev);
@@ -175,7 +175,7 @@ pub fn start() {
         if wbs_common::profile::gates().receive && !wbs_common::dry_run() {
             std::thread::Builder::new().name("is07-wild".into()).spawn(receiver::run_wild).ok();
         }
-        wbs_log::info("IS-07", &format!("{}: no node (WBS_IS07_LIVE=1 serves it)", wbs_common::profile::quiet_reason().unwrap_or_else(|| "quiet".into())));
+        wbs_log::information("IS-07", &format!("{}: no node (WBS_IS07_LIVE=1 serves it)", wbs_common::profile::quiet_reason().unwrap_or_else(|| "quiet".into())));
         return;
     }
     node::serve();
@@ -194,7 +194,7 @@ pub fn shutdown() {
     let store = state().lock().unwrap();
     for tally in store.tallies.values() {
         let (source_id, flow, ..) = tally.ids();
-        let message = json!({"identity": {"source_id": source_id, "flow_id": flow}, "timing": {"creation_timestamp": tai(wbs_common::now_f64())}, "message_type": "shutdown"});
+        let message = json!({"identity": {"source_id": source_id, "flow_id": flow}, "timing": {"creation_timestamp": tai(wbs_common::now_seconds())}, "message_type": "shutdown"});
         let out: Out = (source_id, Arc::new(message.to_string()));
         for subscriber in &store.output_senders {
             let _ = subscriber.send(out.clone());

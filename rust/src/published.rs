@@ -115,7 +115,7 @@ struct Current {
 
 /// Gives the path of the saved entries, beside `tap.json`.
 fn saved_path() -> std::path::PathBuf {
-    wbs_common::profile::config_path().with_file_name("is07-published.json")
+    wbs_common::profile::configuration_path().with_file_name("is07-published.json")
 }
 
 /// Gives the one current set, read one time from the environment and the saved file.
@@ -153,7 +153,7 @@ pub fn change(publish: &[String], unpublish: &[String]) -> Result<Value, String>
         save(&saved_path(), &next).map_err(|error| format!("cannot save the published set: {error}"))?;
         current.published = Arc::new(next);
         current.revision += 1;
-        current.since = wbs_common::now_f64();
+        current.since = wbs_common::now_seconds();
     }
     Ok(current.published.to_json())
 }
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn the_entries_survive_a_restart_and_a_refused_change_changes_nothing() {
-        let path = wbs_common::profile::config_path().with_file_name("is07-published-restart.json");
+        let path = wbs_common::profile::configuration_path().with_file_name("is07-published-restart.json");
         let _ = std::fs::remove_file(&path);
         let first = Published { mode: Mode::Asked, entries: load(&path) };
         assert_eq!(first.entries, STARTING_GROUPS.iter().map(|group| group.to_string()).collect());

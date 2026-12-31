@@ -36,7 +36,7 @@ pub fn serve() -> Option<u16> {
                     // each WebSocket subscriber holds a place while it is connected
                     ConnectionLimit::new("IS-07", MAXIMUM_CONNECTIONS).serve(listener, "is07-conn", connection);
                 }).ok();
-                wbs_log::info("IS-07", &format!("NMOS node on {ip}:{node_port} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WEBSOCKET_PATH})"));
+                wbs_log::information("IS-07", &format!("NMOS node on {ip}:{node_port} (IS-04 v1.3, IS-05 v1.1, IS-07 v1.0 WebSocket {WEBSOCKET_PATH})"));
                 std::thread::Builder::new().name("is07-registrar".into()).spawn(registrar).ok();
                 for service_type in REGISTRY_TYPES {
                     std::thread::Builder::new().name("is07-registries".into()).spawn(move || browse_registries(service_type)).ok();

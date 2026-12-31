@@ -20,12 +20,12 @@
 
 use serde_json::{json, Value};
 use std::time::Duration;
-use wbs_plugin::params::{Entry, Kind, Param};
+use wbs_plugin::params::{Entry, Kind, Parameter};
 
 /// Gives the (event type, /type) of a parameter, or None for an action.
 ///
 /// Why: a controller must know the range, the unit and the values of each parameter.
-pub fn type_of(parameter: &Param) -> Option<(String, Value)> {
+pub fn type_of(parameter: &Parameter) -> Option<(String, Value)> {
     let hundredths = |value: f64| json!({"value": (value * 100.0).round() as i64, "scale": 100});
     Some(match &parameter.kind {
         Kind::Bool => ("boolean".into(), json!({"type": "boolean"})),
@@ -119,21 +119,21 @@ mod tests {
 
     #[test]
     fn numbers_carry_range_and_unit_and_enums_their_values() {
-        let number = Param::number("faders", "faders/3/level", "FADERS 3 · LEVEL", -80.0, 0.0, "dB", 0.1);
+        let number = Parameter::number("faders", "faders/3/level", "FADERS 3 · LEVEL", -80.0, 0.0, "dB", 0.1);
         let (event_type, type_json) = type_of(&number).unwrap();
         assert_eq!(event_type, "number");
         assert_eq!(type_json["min"], json!({"value": -8000, "scale": 100}));
         assert_eq!(type_json["unit"], "dB");
-        let options = Param::options("coms", "coms/ifb/2/order/1", "IFB 2 · ORDER 1", &["", "TB1"]);
+        let options = Parameter::options("coms", "coms/ifb/2/order/1", "IFB 2 · ORDER 1", &["", "TB1"]);
         let (event_type, type_json) = type_of(&options).unwrap();
         assert_eq!(event_type, "string/enum/coms-ifb-order");
         assert_eq!(type_json["values"][1]["value"], "TB1");
-        assert!(type_of(&Param::action("x", "x/go", "GO")).is_none());
+        assert!(type_of(&Parameter::action("x", "x/go", "GO")).is_none());
     }
 
     #[test]
     fn a_number_parameter_is_a_number_tally() {
-        let parameter = Param::number("t", "t7/3/level", "T 3 · LEVEL", -80.0, 0.0, "dB", 0.1);
+        let parameter = Parameter::number("t", "t7/3/level", "T 3 · LEVEL", -80.0, 0.0, "dB", 0.1);
         let (event_type, type_json) = type_of(&parameter).unwrap();
         crate::typed(&parameter.path, event_type, type_json);
         assert!(crate::set(&parameter.path, &parameter.label, "T", json!(-12.5), "tap"));
@@ -146,16 +146,16 @@ mod tests {
     #[test]
     fn a_parameter_with_no_value_yet_has_the_empty_value_of_its_type() {
         assert_eq!(empty_value(&Kind::Bool), Some(json!(false)));
-        assert_eq!(empty_value(&Param::number("t", "t/level", "T · LEVEL", -80.0, 0.0, "dB", 0.1).kind), Some(json!(0.0)));
-        assert_eq!(empty_value(&Param::number("t", "t/frequency", "T · FREQUENCY", 20.0, 20000.0, "Hz", 1.0).kind), Some(json!(20.0)));
-        assert_eq!(empty_value(&Param::options("t", "t/source", "T · SOURCE", &["", "TB1"]).kind), Some(json!("")));
-        assert_eq!(empty_value(&Param::options("t", "t/mode", "T · MODE", &["AUTO", "MANUAL"]).kind), Some(json!("AUTO")));
+        assert_eq!(empty_value(&Parameter::number("t", "t/level", "T · LEVEL", -80.0, 0.0, "dB", 0.1).kind), Some(json!(0.0)));
+        assert_eq!(empty_value(&Parameter::number("t", "t/frequency", "T · FREQUENCY", 20.0, 20000.0, "Hz", 1.0).kind), Some(json!(20.0)));
+        assert_eq!(empty_value(&Parameter::options("t", "t/source", "T · SOURCE", &["", "TB1"]).kind), Some(json!("")));
+        assert_eq!(empty_value(&Parameter::options("t", "t/mode", "T · MODE", &["AUTO", "MANUAL"]).kind), Some(json!("AUTO")));
         assert_eq!(empty_value(&Kind::Text), Some(json!("")));
         assert_eq!(empty_value(&Kind::Action), None);
 
         // The tally comes at once, with the empty value; the device's first value replaces it; a null keeps the last.
         let mut known = std::collections::HashSet::new();
-        let parameter = Param::boolean("t", "t8/1/on", "T 1 · ON");
+        let parameter = Parameter::boolean("t", "t8/1/on", "T 1 · ON");
         publish(&Entry { param: parameter.clone(), value: Value::Null, rev: 0 }, &mut known);
         assert_eq!(crate::state().lock().unwrap().tallies["t8/1/on"].value, json!(false));
         publish(&Entry { param: parameter.clone(), value: json!(true), rev: 1 }, &mut known);

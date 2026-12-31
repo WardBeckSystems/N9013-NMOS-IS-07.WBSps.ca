@@ -39,7 +39,7 @@ pub fn run() {
         }
         let mxl = wbs_plugin::services::mxl();
         for id in mxl.flow_ids() {
-            let Some(flow) = mxl.flow_info(&id) else { continue };
+            let Some(flow) = mxl.flow_information(&id) else { continue };
             // A look only: the signal presence of every flow wants no ring and keeps no writer at work
             // (Ward-Beck-Audio-Tap#38).
             let Some(head) = wbs_mxl::facts_only(|| mxl.write_head(&id)) else { continue };

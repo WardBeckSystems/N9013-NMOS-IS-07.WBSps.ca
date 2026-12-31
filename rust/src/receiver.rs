@@ -63,7 +63,7 @@ pub fn status() -> Value {
 pub fn follow(active: &Value) {
     let mut state = tally_in().lock().unwrap();
     state.active = active.clone();
-    state.since = wbs_common::now_f64();
+    state.since = wbs_common::now_seconds();
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     state.connected = false;
     state.error = None;
@@ -117,7 +117,7 @@ fn receive(generation: u64, transport: Value) {
             note(generation, |state| {
                 state.value = crate::value_of(&first_state["payload"]);
                 state.event_type = first_state["event_type"].as_str().unwrap_or("").into();
-                state.at = wbs_common::now_f64();
+                state.at = wbs_common::now_seconds();
             });
         }
     }
@@ -138,7 +138,7 @@ fn receive(generation: u64, transport: Value) {
                 while ok && GENERATION.load(Ordering::SeqCst) == generation && !wbs_common::is_shutting_down() {
                     if health.elapsed() >= Duration::from_secs(5) {
                         health = Instant::now();
-                        let health_command = json!({"command": "health", "timestamp": crate::tai(wbs_common::now_f64())}).to_string();
+                        let health_command = json!({"command": "health", "timestamp": crate::tai(wbs_common::now_seconds())}).to_string();
                         ok = socket.send(Message::text(health_command)).is_ok();
                     }
                     match socket.read() {
@@ -148,7 +148,7 @@ fn receive(generation: u64, transport: Value) {
                                 Some("state") if message["identity"]["source_id"] == source_id.as_str() => note(generation, |state| {
                                     state.value = crate::value_of(&message["payload"]);
                                     state.event_type = message["event_type"].as_str().unwrap_or("").into();
-                                    state.at = wbs_common::now_f64();
+                                    state.at = wbs_common::now_seconds();
                                     state.received += 1;
                                 }),
                                 Some("shutdown") | Some("reboot") => note(generation, |state| state.error = Some(format!("the sender said {}", message["message_type"].as_str().unwrap_or("")))),

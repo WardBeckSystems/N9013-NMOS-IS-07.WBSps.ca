@@ -311,7 +311,7 @@ fn activate(id: &str, endpoint: &mut Endpoint, mode: &str, when: f64) -> Value {
     active["activation"] = activation.clone();
     endpoint.active = active;
     endpoint.pending = None;
-    endpoint.activated_at = wbs_common::now_f64();
+    endpoint.activated_at = wbs_common::now_seconds();
     let response = { let mut response = endpoint.staged.clone(); response["activation"] = activation; response };
     endpoint.staged["activation"] = null_activation();
     applied(id, endpoint.kind, &endpoint.active);
@@ -352,7 +352,7 @@ pub fn patch(id: &str, kind: Kind, source_id: &str, body: &Value) -> (u16, Value
             _ => endpoint.staged[key] = value.clone(),
         }
     }
-    let now = wbs_common::now_f64();
+    let now = wbs_common::now_seconds();
     match mode.as_str() {
         Some("activate_immediate") => {
             endpoint.staged["activation"]["requested_time"] = Value::Null;
@@ -369,12 +369,12 @@ pub fn patch(id: &str, kind: Kind, source_id: &str, body: &Value) -> (u16, Value
             endpoint.staged["activation"] = json!({"mode": scheduled_mode, "requested_time": requested, "activation_time": crate::tai(when.max(now))});
             let (thread_id, thread_mode) = (id.to_string(), scheduled_mode.to_string());
             std::thread::Builder::new().name("is07-activate".into()).spawn(move || {
-                let wait = (when - wbs_common::now_f64()).max(0.0);
+                let wait = (when - wbs_common::now_seconds()).max(0.0);
                 std::thread::sleep(Duration::from_secs_f64(wait.min(86_400.0)));
                 let mut endpoints = table().lock().unwrap();
                 if let Some(endpoint) = endpoints.get_mut(&thread_id) {
                     if endpoint.pending == Some(token) {
-                        activate(&thread_id, endpoint, &thread_mode, wbs_common::now_f64());
+                        activate(&thread_id, endpoint, &thread_mode, wbs_common::now_seconds());
                     }
                 }
             }).ok();

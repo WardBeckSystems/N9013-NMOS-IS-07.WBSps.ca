@@ -40,7 +40,7 @@ pub fn port() -> u16 {
 
 /// Gives this host's IPv4 address. Why: the resources give it as the node's address.
 pub fn host() -> Ipv4Addr {
-    wbs_net::host_v4()
+    wbs_net::host_ip_version_4()
 }
 
 /// Gives the node's base URL (Uniform Resource Locator). Why: the hrefs of the node and its controls start with it.
@@ -71,7 +71,7 @@ pub fn receiver_id() -> String {
 /// Gives the time when the node first answered. Why: it is the version of the node.
 fn started() -> f64 {
     static STARTED: OnceLock<f64> = OnceLock::new();
-    *STARTED.get_or_init(wbs_common::now_f64)
+    *STARTED.get_or_init(wbs_common::now_seconds)
 }
 
 /// Gives the senders that IS-05 switched off (master_enable false). They send no WebSocket or MQTT state.
@@ -148,7 +148,7 @@ pub fn sender_on(source_id: &str, mqtt: bool) -> bool {
 fn interface() -> Option<(String, Option<String>)> {
     static INTERFACE: OnceLock<Option<(String, Option<String>)>> = OnceLock::new();
     INTERFACE.get_or_init(|| {
-        let out = wbs_common::run_cmd(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
+        let out = wbs_common::run_command(&["ip", "-o", "-4", "addr", "show"], Duration::from_secs(3))?;
         let want = host().to_string();
         let name = out.lines().find_map(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
