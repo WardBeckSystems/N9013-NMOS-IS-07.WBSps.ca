@@ -31,6 +31,11 @@ The command uses [test/module-test.json](test/module-test.json). It checks these
    receiver gets the states.
 5. With a second node on the network, make sure that WILD lists its IS-07 senders. Press RX on one. Make sure that
    TALLY IN shows CONNECTED and its value. Press × and make sure that it lets go.
+6. Receipts (XTM #451). Connect TALLY IN of a second Tap to a tally of this one. Make sure that
+   `GET /api/is07/receipts?path=<path>` says `received` with proof `taken` within 1 second of each change, and that the
+   tally `<path>/received` is true. Pull the network cable of the second Tap and change the tally: make sure that the
+   state is `not_received` within the wait, and `received` again after the cable is back.
+7. With two TALLY LAMPS on one tally, take the power off one lamp. Make sure that the receipt names that lamp only.
 
 Last test by hand: per the README, AMWA nmos-testing in a network namespace of its own gave IS-04-01 47 pass,
 IS-05-01 57 pass, IS-07-01 17 pass, none failing (date not recorded).

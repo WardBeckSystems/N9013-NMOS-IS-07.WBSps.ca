@@ -612,6 +612,54 @@ MIDI (Musical Instrument Digital Interface) 2.0 profile: [midi/README.md](midi/R
 - This module publishes no parameters of its own. Thus the profile lists none.
 - The [MIDI module](https://github.com/WardBeckSystems/MIDI.WBSps.ca) of the Tap serves the MIDI devices.
 
+## Receipts: did each receiver take the tally
+
+A tally that is sent is not yet a tally that is shown. The Tap keeps a book of the receivers of each tally and of
+what each one last confirmed (`wbs-tally`, `receipts.rs`; XTM #451). One dead lamp is one fault.
+
+```sh
+curl -s 'localhost:8467/api/is07/receipts?path=faders/3/on_air'
+# {"wait_seconds": 1,
+#  "faults": [{"receiver": "lamp-2", "label": "BOOTH", "count": 1, "path": "faders/3/on_air", "since": 1798750000.2, "lost": false}],
+#  "tallies": [{"path": "faders/3/on_air", "value": true, "at": 1798750000.2, "state": "not_received", "receivers": [
+#    {"name": "lamp-1", "label": "STUDIO DOOR", "can": "shown", "proof": "shown", "state": "received", "value": true, "at": 1798750000.3, "lost": false},
+#    {"name": "lamp-2", "label": "BOOTH", "can": "shown", "proof": null, "state": "not_received", "value": false, "at": 1798749990.0, "lost": false}]}]}
+```
+
+| State | Meaning |
+|---|---|
+| `none` | The tally has no receiver that is known |
+| `cannot` | Its receivers cannot confirm. This is not a fault |
+| `waiting` | A receiver has not confirmed the last value yet, and the wait is not over |
+| `received` | Each receiver that can confirm did confirm the value that the tally has now |
+| `not_received` | A receiver did not confirm within the wait, or its connection is lost |
+
+- Proof has three steps: `sent` (it left the Tap), `taken` (the receiver's program answered), `shown` (the device says
+  that its light shows the value). A receiver says the best step that it can give; the answer never claims more.
+- The wait is 1 second at the start: `POST /api/is07/receipts {"wait_seconds": 2}` (1 to 30, saved in
+  `is07-receivers.json`).
+- Each tally with a receiver that can confirm has a second tally, `<path>/received`, in the same group. It is true
+  while the state is `received`. So a panel, LOGIC, SNMP and a second console can show the receipt.
+- A receipt that is missing is a fault for the health view: the thread `is07-receipts` posts the list to
+  `/api/health/report` (source `receipts`, key `receipt:<path>:<receiver>`, kind `connection`). A Tap without the
+  health view ignores it.
+- `GET /api/is07/receipts` without `path` lists each tally that has a receiver. `faults` has one entry for each
+  receiver with a tally that is not received, however many tallies it follows.
+
+How a receiver confirms:
+
+| Receiver | How |
+|---|---|
+| Any IS-07 WebSocket receiver | After each batch of states the node sends a WebSocket Ping with a number. The Pong with that number confirms the batch as `taken`. Each WebSocket answers a Ping, so equipment of others confirms too. This proves the connection, not the lamp. The receiver has the name of its address: `websocket-192-168-1-20` |
+| An IS-07 WebSocket receiver that knows the receipts | The answer of the handshake has the header `X-WBS-Receipts: 1`. The receiver then adds `"receiver": {"name", "label"}` to its subscription, and sends `{"command": "receipt", "source_id", "origin_timestamp", "value"}` after it has shown a state. That is `shown` |
+| TALLY IN of another Tap | It sees the header and sends a `receipt` for each state that it took into its own store |
+| An MQTT receiver | It is not in the book: the broker stands between |
+| The TALLY LAMPS (X749) | The module declares each lamp with the tallies that it follows, and confirms `shown` while the lamp reports the light that it shows (`docs/TALLY-LAMPS.md` in the Tap) |
+| A module or a device of your own | `POST /api/is07/receipts {"owner": "my-panel", "receivers": [{"name": "door", "label": "DOOR", "can": "shown", "paths": ["faders/3/on_air"]}]}`, then `{"receipt": {"path": "faders/3/on_air", "receiver": "door", "value": true, "proof": "shown"}}` at each change. `{"remove": "my-panel"}` takes the receivers away |
+
+A WebSocket that closes with a Close frame leaves the book. One that falls silent is `not_received` until it comes
+back. The WebSocket receivers are not kept over a restart of the Tap.
+
 ## Files
 
 | File | Job |
@@ -622,6 +670,8 @@ MIDI (Musical Instrument Digital Interface) 2.0 profile: [midi/README.md](midi/R
 | `rust/src/registrar.rs` | The registration with a registry, or the advertisement peer to peer |
 | `rust/src/connection.rs` | The IS-05 Connection API: staged, active, activations, bulk |
 | `rust/src/websocket.rs` | The IS-07 WebSocket, the sending side |
+| `rust/src/follower.rs` | One WebSocket receiver in the book of receipts: its name, its numbered pings and its pongs |
+| `rust/src/receipt_route.rs` | `GET`/`POST /api/is07/receipts`, and the thread that settles the receipts and reports the missing ones |
 | `rust/src/mqtt.rs` | The IS-07 MQTT client |
 | `rust/src/receiver.rs` | TALLY IN, the node's IS-07 receiver |
 | `rust/src/wild.rs` | WILD: the IS-07 senders of other nodes, with their state |
