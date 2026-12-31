@@ -92,6 +92,11 @@ NMOS → NMOS IS-07. It sends every channel-on lamp, lit lamp and selection key 
 | **SIG** on every MXL flow, from the TAP itself | true while any channel peaks over −50 dBFS (1 s hold) |
 | **every parameter** of the Tap's registry (`/api/params`, from the TAP itself, no page needed) | its value, typed: `faders/3/level` a `number` (/type: min, max, step in hundredths, unit `dB`), a bool `boolean`, an enum `string/enum/<name>` with its values, text `string`; a tally from the start, with the empty value of its type (false, 0, "") until its device answers |
 
+A parameter that its module marks `own_tally` (the on-air tallies of the FADERS, `faders/<n>/on_air`, XTM #401) has
+its tally set by the module itself, at the change. For such a parameter the value of the registry is written only when
+it differs from the tally and the tally did not change for 1 second (`rust/src/parameters.rs`). So a quick on, off, on
+gives three events and no more, and a store that lost the tally gets it again from the registry.
+
 Each published tally is one IS-07 event source, flow and sender on this module's own NMOS node (which tallies are
 published: [Which tallies are published](#which-tallies-are-published)):
 
