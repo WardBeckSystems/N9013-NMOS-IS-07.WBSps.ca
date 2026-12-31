@@ -172,7 +172,7 @@ fn retained_changes(told: &mut HashMap<String, bool>, tallies: &[Tally], publish
         if !wanted {
             messages.push((topic(tally), String::new()));
         } else if crate::node::sender_on(&tally.ids().0, true) {
-            messages.push((topic(tally), tally.state().to_string()));
+            messages.push((topic(tally), crate::outgoing(tally).state().to_string()));
         }
     }
     messages

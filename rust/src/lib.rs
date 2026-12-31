@@ -30,10 +30,14 @@
 //! parameter is a tally (from "tap") at its clean path ("faders/3/level"), with its type: a number as a number with
 //! its range and unit, an enum as string/enum with its values, a word as a string (parameters.rs).
 //!
-//! - GET  /api/is07[?since=rev][&limit=count]: `{node, rev, head, more, count, published, publish, tallies, events, wild, rx}`
+//! - GET  /api/is07[?since=rev][&limit=count]: `{node, rev, head, more, count, published, publish, tallies, events, wild, rx, tests}`
+//!   (`tests`: the paths of the on/off tallies under a held TEST now, XTM issue 449)
 //!   (?since: only the tallies changed after rev; at most 500 in one answer: while `more`, ask again with ?since=rev).
 //! - POST /api/is07: `{lamps: {path: {label, group, value}}} | {rx: {connection_uri, source_id} | null}`, and
-//!   `{publish: [group or path], unpublish: [group or path]}`.
+//!   `{publish: [group or path], unpublish: [group or path]}`, and `{test: {path, on, holder?}}`: a held TEST of
+//!   one on/off tally. The WebSocket, MQTT and the Events API say `true` while it is held; this GET, LOGIC and SNMP
+//!   keep the real value. The page repeats the hold each second; without a repeat it ends after 3 seconds (10 seconds
+//!   with no `holder`).
 //!
 //! Files:
 //! - lib.rs (this file): the API replies, the devices list and the start. The store of tallies and one tally's IS-07
@@ -94,10 +98,11 @@ pub fn status(since: u64, limit: usize) -> Value {
     let published_count = store.tallies.values().filter(|tally| published.includes(tally)).count();
     let events: Vec<Value> = store.events.iter().map(|event| json!({"at": event.at, "path": event.path, "label": event.label, "value": event.value})).collect();
     let (head, count, subs) = (store.rev, store.tallies.len(), websocket::CONNECTED.load(std::sync::atomic::Ordering::Relaxed));
+    let tests = store.tests.held();
     drop(store);
     json!({
         "node": node::status(), "mqtt": mqtt::status(), "rev": rev, "head": head, "more": more, "count": count,
-        "published": published_count, "publish": published.to_json(), "subscribers": subs, "since": since, "tallies": tallies, "events": events, "wild": receiver::wild(), "rx": receiver::status(),
+        "published": published_count, "publish": published.to_json(), "subscribers": subs, "since": since, "tallies": tallies, "events": events, "wild": receiver::wild(), "rx": receiver::status(), "tests": tests,
     })
 }
 
@@ -168,6 +173,11 @@ pub fn live() -> bool {
 /// Why: plugin.rs calls it when the Tap starts the plugin. A quiet install starts only parameters and WILD.
 pub fn start() {
     boot();
+    // The held tests end by themselves, also with no node and no page (XTM issue 449).
+    std::thread::Builder::new().name("is07-tests".into()).spawn(|| loop {
+        settle_tests();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }).ok();
     // The parameter registry's tallies stay on also in a dry run (GET /api/is07 shows them).
     std::thread::Builder::new().name("is07-params".into()).spawn(parameters::run).ok();
     if !live() {

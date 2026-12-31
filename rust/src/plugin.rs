@@ -31,7 +31,8 @@ impl Plugin for Is07 {
     /// Keeps the pages' lamp reports out of the host's log. Why: a lamp report is not a change. A TALLY IN pick ("rx")
     /// and a change of the published set go into the log.
     fn quiet_post(&self, path: &str, body: &str) -> bool {
-        path == "/api/is07" && !["\"rx\"", "\"publish\"", "\"unpublish\""].iter().any(|key| body.contains(key))
+        // a held TEST is repeated each second (its body has a `holder`): only its first press and its release are logged
+        path == "/api/is07" && !["\"rx\"", "\"publish\"", "\"unpublish\""].iter().any(|key| body.contains(key)) && (!body.contains("\"test\"") || body.contains("\"holder\""))
     }
     /// Answers GET /api/is07[?since=rev][&limit=count] (at most 500 tallies in one answer). Why: the face polls it.
     fn get(&self, path: &str, query: &str) -> Option<RouteResult> {
@@ -41,7 +42,7 @@ impl Plugin for Is07 {
             Ok(json_reply(&crate::status(since, limit)))
         })
     }
-    /// Answers POST /api/is07 (`{lamps}`, `{rx}` and `{publish, unpublish}`). Why: the face reports its lamps, picks
+    /// Answers POST /api/is07 (`{lamps}`, `{rx}`, `{publish, unpublish}` and `{test: {path, on, holder?}}`). Why: the face reports its lamps, picks
     /// the TALLY IN source and switches what the node publishes.
     fn post(&self, path: &str, body: &str) -> Option<RouteResult> {
         (path == "/api/is07").then(|| {
@@ -57,13 +58,31 @@ impl Plugin for Is07 {
                 let changed = entries(request.get("publish")).and_then(|publish| crate::published::change(&publish, &entries(request.get("unpublish"))?));
                 out["publish"] = changed.unwrap_or_else(|error| json!({"error": error}));
             }
-
+            if let Some(test) = request.get("test") {
+                out["test"] = held_test(test).unwrap_or_else(|error| json!({"error": error}));
+            }
             out["rev"] = json!(crate::state().lock().unwrap().rev);
             // The time when this Tap started. A page that sees it change sends all its lamps again.
             out["boot"] = json!(crate::boot());
             Ok(json_reply(&out))
         })
     }
+}
+
+/// Holds or releases the TEST of one on/off tally: `{"path": "telephone/1/on_air", "on": true, "holder": "window-7c1f"}`.
+/// Gives `{path, on, already_on}`.
+///
+/// Why: one press proves the lamp or relay at the far end. The far end gets `true` while the key is held; the store,
+/// LOGIC and SNMP (Simple Network Management Protocol) keep the real value (XTM (Ward-Beck XTM console) issue WardBeckSystems/XTM.WBSps.ca#449).
+fn held_test(test: &Value) -> Result<Value, String> {
+    let path = test["path"].as_str().ok_or("test: give the path of an on/off tally")?;
+    let on = test["on"].as_bool().ok_or("test: on is true or false")?;
+    let holder = test["holder"].as_str().unwrap_or(crate::holds::NOBODY);
+    if holder.len() > 64 {
+        return Err("test: holder has at most 64 characters".into());
+    }
+    let already_on = crate::hold_test(path, holder, on)?;
+    Ok(json!({"path": path, "on": on, "already_on": already_on}))
 }
 
 /// Gives the entries of `publish` or `unpublish`: a list of words (absent: none). Why: anything else is refused whole.
@@ -101,6 +120,44 @@ mod tests {
         let mut paths: Vec<String> = answer["tallies"].as_array().unwrap().iter().filter(|tally| tally["published"] == true).map(|tally| tally["path"].as_str().unwrap().into()).collect();
         paths.sort();
         (answer["published"].as_u64().unwrap(), paths)
+    }
+
+    /// POST {test}: a subscriber gets true while the key is held, GET keeps the real value and lists the test, and the
+    /// value of the moment of release goes out when the test ends (XTM issue 449).
+    #[test]
+    fn a_held_test_goes_out_and_the_real_value_stays() {
+        crate::set("test/held/on_air", "ON AIR", "TEST", json!(false), "tap");
+        crate::set("test/held/level", "LEVEL", "TEST", json!(2), "tap");
+        let source_id = crate::ids_of("test/held/on_air").0;
+        let heard = crate::listen();
+        let values = |heard: &std::sync::mpsc::Receiver<crate::Out>| -> Vec<Value> {
+            heard.try_iter().filter(|(source, _)| *source == source_id).map(|(_, message)| serde_json::from_str::<Value>(&message).unwrap()["payload"]["value"].clone()).collect()
+        };
+        let post = |body: Value| -> Value {
+            let Some(Ok(wbs_plugin::Reply::Json(200, text))) = Is07.post("/api/is07", &body.to_string()) else { panic!("no answer") };
+            serde_json::from_slice(&text).unwrap()
+        };
+        let answer = post(json!({"test": {"path": "test/held/on_air", "on": true, "holder": "window-1"}}));
+        assert_eq!(answer["test"], json!({"path": "test/held/on_air", "on": true, "already_on": false}));
+        assert_eq!(values(&heard), vec![json!(true)]);
+        let mut subs = std::collections::HashSet::new();
+        let state = crate::websocket::command(&json!({"command": "subscription", "sources": [source_id]}).to_string(), &mut subs);
+        assert_eq!(serde_json::from_str::<Value>(&state[0]).unwrap()["payload"]["value"], true, "a subscriber that comes during the test sees the test");
+        let Some(Ok(wbs_plugin::Reply::Json(200, text))) = Is07.get("/api/is07", "since=0") else { panic!("no answer") };
+        let shown: Value = serde_json::from_slice(&text).unwrap();
+        assert!(shown["tests"].as_array().unwrap().contains(&json!("test/held/on_air")));
+        let real = shown["tallies"].as_array().unwrap().iter().find(|tally| tally["path"] == "test/held/on_air").unwrap();
+        assert_eq!(real["value"], false, "GET, LOGIC and SNMP read the real value");
+        post(json!({"test": {"path": "test/held/on_air", "on": false, "holder": "window-1"}}));
+        std::thread::sleep(crate::holds::SHOWN_AT_LEAST + std::time::Duration::from_millis(30));
+        assert!(crate::settle_tests().contains(&"test/held/on_air".to_string()));
+        assert_eq!(values(&heard), vec![json!(false)]);
+        // not an on/off tally, no such tally, a bad body: an error in the answer, nothing held
+        for bad in [json!({"path": "test/held/level", "on": true}), json!({"path": "test/held/none", "on": true}), json!({"path": "test/held/on_air"})] {
+            assert!(post(json!({"test": bad}))["test"]["error"].is_string());
+        }
+        assert!(Is07.quiet_post("/api/is07", r#"{"test": {"path": "a", "on": true, "holder": "window-1"}}"#), "the repeats stay out of the log");
+        assert!(!Is07.quiet_post("/api/is07", r#"{"test": {"path": "a", "on": true}}"#), "LOGIC's test is in the log");
     }
 
     /// In a process of its own: the mode is read one time from the environment, and the set is one for the process.

@@ -38,7 +38,7 @@ pub fn command(text: &str, subs: &mut HashSet<String>) -> Vec<String> {
         Some("subscription") => {
             *subs = request["sources"].as_array().map(|sources| sources.iter().filter_map(|source| source.as_str().map(String::from)).collect()).unwrap_or_default();
             // Send the state of each source at once, so that the receiver is in step from the start.
-            subs.iter().filter_map(|source| crate::find_source(source)).filter(|tally| crate::node::sender_on(&tally.ids().0, false)).map(|tally| tally.state().to_string()).collect()
+            subs.iter().filter_map(|source| crate::find_source(source)).filter(|tally| crate::node::sender_on(&tally.ids().0, false)).map(|tally| crate::outgoing(&tally).state().to_string()).collect()
         }
         Some("health") => {
             let timestamp = request["timestamp"].clone();
