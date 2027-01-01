@@ -6,84 +6,84 @@
    "unit": "api",
    "status": "skipped",
    "why": "--no-api",
-   "date": "2026-12-31T06:22:42Z",
-   "fingerprint": "05c3dec817e00b28bc546c87e4ad429f8d44acd176fb8bae9cd57cfedec691ca",
-   "shellCommit": "b9ffeea9005bfe1d02e7f50dd8909aeb028a77d7",
-   "moduleCommit": "e76aad3b92586478e263649f75a185bc178792d1",
+   "date": "2026-12-31T19:35:59Z",
+   "fingerprint": "6c0d1fe8db2502de883eb16cc01d59bcab8949830ce76bcb4fc76df719e3bb3d",
+   "shellCommit": "d7595f9c8616b9f7eef14dcadcb651ff5351822b",
+   "moduleCommit": "312b56eb304697bbe18c1fc3e26375c66b642f11",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "d14e9449d88f"
+   "dependencies": "7cdd12f95c8f"
   },
   "checks": {
    "format": 1,
    "unit": "checks",
    "status": "pass",
    "why": "1 ran",
-   "date": "2026-12-31T06:22:42Z",
-   "fingerprint": "05c3dec817e00b28bc546c87e4ad429f8d44acd176fb8bae9cd57cfedec691ca",
-   "shellCommit": "b9ffeea9005bfe1d02e7f50dd8909aeb028a77d7",
-   "moduleCommit": "e76aad3b92586478e263649f75a185bc178792d1",
+   "date": "2026-12-31T23:40:29Z",
+   "fingerprint": "6c0d1fe8db2502de883eb16cc01d59bcab8949830ce76bcb4fc76df719e3bb3d",
+   "shellCommit": "882f8b48904169ebe51fdf0a8711e92c3fc41209",
+   "moduleCommit": "312b56eb304697bbe18c1fc3e26375c66b642f11",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "d14e9449d88f"
+   "dependencies": "7cdd12f95c8f"
   },
   "golden": {
    "format": 1,
    "unit": "golden",
    "status": "pass",
    "why": "1 view(s) as stored",
-   "date": "2026-12-31T06:22:42Z",
-   "fingerprint": "05c3dec817e00b28bc546c87e4ad429f8d44acd176fb8bae9cd57cfedec691ca",
-   "shellCommit": "b9ffeea9005bfe1d02e7f50dd8909aeb028a77d7",
-   "moduleCommit": "e76aad3b92586478e263649f75a185bc178792d1",
+   "date": "2026-12-31T23:40:29Z",
+   "fingerprint": "6c0d1fe8db2502de883eb16cc01d59bcab8949830ce76bcb4fc76df719e3bb3d",
+   "shellCommit": "882f8b48904169ebe51fdf0a8711e92c3fc41209",
+   "moduleCommit": "312b56eb304697bbe18c1fc3e26375c66b642f11",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "d14e9449d88f"
+   "dependencies": "7cdd12f95c8f"
   },
   "links": {
    "format": 1,
    "unit": "links",
    "status": "pass",
    "why": "5 pages (built-in check: relative paths; no anchors, no outside hosts)",
-   "date": "2026-12-31T06:22:42Z",
-   "fingerprint": "05c3dec817e00b28bc546c87e4ad429f8d44acd176fb8bae9cd57cfedec691ca",
-   "shellCommit": "b9ffeea9005bfe1d02e7f50dd8909aeb028a77d7",
-   "moduleCommit": "e76aad3b92586478e263649f75a185bc178792d1",
+   "date": "2026-12-31T23:40:29Z",
+   "fingerprint": "6c0d1fe8db2502de883eb16cc01d59bcab8949830ce76bcb4fc76df719e3bb3d",
+   "shellCommit": "882f8b48904169ebe51fdf0a8711e92c3fc41209",
+   "moduleCommit": "312b56eb304697bbe18c1fc3e26375c66b642f11",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "d14e9449d88f"
+   "dependencies": "7cdd12f95c8f"
   },
   "rust": {
    "format": 1,
    "unit": "rust",
-   "status": "pass",
-   "why": "cargo SUB MODULE - NMOS-IS-07.WBSps.ca/rust/Cargo.toml: 28 passed, 0 failed",
-   "date": "2026-12-31T06:22:42Z",
-   "fingerprint": "05c3dec817e00b28bc546c87e4ad429f8d44acd176fb8bae9cd57cfedec691ca",
-   "shellCommit": "b9ffeea9005bfe1d02e7f50dd8909aeb028a77d7",
-   "moduleCommit": "e76aad3b92586478e263649f75a185bc178792d1",
+   "status": "skipped",
+   "why": "--no-rust",
+   "date": "2026-12-31T19:35:59Z",
+   "fingerprint": "6c0d1fe8db2502de883eb16cc01d59bcab8949830ce76bcb4fc76df719e3bb3d",
+   "shellCommit": "d7595f9c8616b9f7eef14dcadcb651ff5351822b",
+   "moduleCommit": "312b56eb304697bbe18c1fc3e26375c66b642f11",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "d14e9449d88f"
+   "dependencies": "7cdd12f95c8f"
   }
  },
  "sets": {
-  "d14e9449d88f": [
+  "7cdd12f95c8f": [
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/complexity-baseline.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/workflows/complexity.yml",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/workflows/test.yml",
@@ -100,6 +100,7 @@
    "SUB MODULE - NMOS-IS-07.WBSps.ca/docs/front-n9013-nmos-is-07-tallies.png",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/docs/front.png",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/docs/pcb.png",
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/manual.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/midi/README.md",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/midi/profile.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/module-interface.json",
