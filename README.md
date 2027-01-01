@@ -119,6 +119,7 @@ The same manual is in the console: put the pointer on the module and press **?**
 - N9013 NMOS IS-07 Pipe
 - N9013 NMOS IS-07 Wild
 - N9013 NMOS IS-07 Tally In
+- N9013 NMOS IS-07 Publish
 
 ### N9013 NMOS IS-07 Node
 
@@ -323,6 +324,42 @@ The Audio Tap has one IS-07 receiver. You connect it with RX in IS-07 WILD, or a
 | The module shows “RX a WILD sender, or IS-05”. | No sender is picked. | Push RX on a line in IS-07 WILD. |
 | The second line stays at WAITING. | The other device does not answer at its address. | Read the cause on the line. Then make sure that this computer can reach the device. |
 | CONNECTED is lit, but the tally never changes. | You took the wrong sender. | Push ×, and pick the sender again by its name in IS-07 WILD. |
+
+### N9013 NMOS IS-07 Publish
+
+#### What it is for
+
+This module chooses which tallies the node lists on NMOS. Use it to give other equipment only the tallies that it needs.
+
+#### How it works
+
+The module shows only when the Audio Tap was started with WBS\_IS07\_PUBLISH=asked. Then the node lists only the groups and the tallies that are switched on here. A group that is on lists each of its tallies. Without that setting the node lists every tally.
+
+#### On the face
+
+| No. | Control | What it does |
+|---|---|---|
+| 1 | **PUB** | On the list of the groups. Shows how many tallies the node lists, and the total number. |
+| 2 | **›** | On each group. Opens the tallies of the group. |
+| 3 | **ON or OFF** | On each group and on each tally. Shows if the node lists it. Push the key to change it. The key of a tally does not move while its group is on. |
+| 4 | **‹** | On the top line of an open group. Goes back to the list of the groups. |
+| 5 | **Page keys** | On the last line. ‹ and › turn the pages of a long list. The line shows the page and the number of pages. |
+
+#### How to list one tally on NMOS
+
+1. Push › on the group of the tally.
+2. Find the line of the tally.
+3. Push OFF on the line.
+4. Push ‹ on the top line.
+
+**Result:** The key says ON, and PUB counts one more tally.
+
+#### If something is wrong
+
+| What you see or hear | Why | What to do |
+|---|---|---|
+| The module is not on the tab. | The Audio Tap was started without WBS\_IS07\_PUBLISH=asked, so the node lists every tally. | Start the Audio Tap with WBS\_IS07\_PUBLISH=asked. |
+| The key of a tally does not move. | Its group is on, so the node lists each tally of the group. | Push ON on the top line to turn the group off. Then push the key of the tally. |
 <!-- /made:manual -->
 
 ## Which tallies are published

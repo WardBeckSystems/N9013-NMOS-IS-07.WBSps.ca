@@ -329,6 +329,75 @@
           "remedy": "Push ×, and pick the sender again by its name in IS-07 WILD."
         }
       ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Publish",
+      "purpose": "This module chooses which tallies the node lists on NMOS. Use it to give other equipment only the tallies that it needs.",
+      "works": "The module shows only when the Audio Tap was started with WBS_IS07_PUBLISH=asked. Then the node lists only the groups and the tallies that are switched on here. A group that is on lists each of its tallies. Without that setting the node lists every tally.",
+      "controls": [
+        {
+          "name": "PUB",
+          "where": "On the list of the groups",
+          "does": "Shows how many tallies the node lists, and the total number."
+        },
+        {
+          "name": "›",
+          "where": "On each group",
+          "does": "Opens the tallies of the group.",
+          "match": [
+            "[data-is07-group]"
+          ]
+        },
+        {
+          "name": "ON or OFF",
+          "where": "On each group and on each tally",
+          "does": "Shows if the node lists it. Push the key to change it. The key of a tally does not move while its group is on.",
+          "match": [
+            "[data-is07-publish]"
+          ]
+        },
+        {
+          "name": "‹",
+          "where": "On the top line of an open group",
+          "does": "Goes back to the list of the groups.",
+          "match": [
+            "[data-is07-group=\"\"]"
+          ]
+        },
+        {
+          "name": "Page keys",
+          "where": "On the last line",
+          "does": "‹ and › turn the pages of a long list. The line shows the page and the number of pages.",
+          "match": [
+            "[data-is07-page]"
+          ]
+        }
+      ],
+      "tasks": [
+        {
+          "title": "list one tally on NMOS",
+          "steps": [
+            "Push › on the group of the tally.",
+            "Find the line of the tally.",
+            "Push OFF on the line.",
+            "Push ‹ on the top line."
+          ],
+          "result": "The key says ON, and PUB counts one more tally."
+        }
+      ],
+      "faults": [
+        {
+          "sign": "The module is not on the tab.",
+          "cause": "The Audio Tap was started without WBS_IS07_PUBLISH=asked, so the node lists every tally.",
+          "remedy": "Start the Audio Tap with WBS_IS07_PUBLISH=asked."
+        },
+        {
+          "sign": "The key of a tally does not move.",
+          "cause": "Its group is on, so the node lists each tally of the group.",
+          "remedy": "Push ON on the top line to turn the group off. Then push the key of the tally."
+        }
+      ]
     }
   ]
 }
