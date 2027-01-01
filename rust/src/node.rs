@@ -347,7 +347,8 @@ fn get_published(path: &str, published: &Published) -> Option<Answer> {
                 return match what {
                     "" => list(&["state", "type"]),
                     "type" => ok(tally.type_json()),
-                    "state" => ok(tally.rest_state()),
+                    // under TEST the Events API says what the WebSocket and MQTT say (XTM (Ward-Beck XTM console) issue 449)
+                    "state" => ok(crate::outgoing(&tally).rest_state()),
                     _ => None,
                 };
             }
