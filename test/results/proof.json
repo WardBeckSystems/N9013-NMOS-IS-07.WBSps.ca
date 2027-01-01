@@ -6,84 +6,84 @@
    "unit": "api",
    "status": "skipped",
    "why": "--no-api",
-   "date": "2027-01-01T01:38:29Z",
-   "fingerprint": "622337e72ff87d6d566bedea78209cf2420a12ac4a46bef83d889d23c960c12e",
-   "shellCommit": "c009eb7cd55048a3ec6a1345b0fde4be4d57ea36",
-   "moduleCommit": "081e84077c8bb531f31f5a1ea694e0e347aeadc2",
+   "date": "2027-01-01T20:18:15Z",
+   "fingerprint": "cb804e20131bf445d48f2822e9ea06b2a922d8cdb1c865a5bba2dcf9de7a5239",
+   "shellCommit": "c5c63c4873e283a608cbfbb234713e2d4c1c6112",
+   "moduleCommit": "b11110978cf83575f8f7366b0be7a03093ff853d",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "7cdd12f95c8f"
+   "dependencies": "5ef89f8600b5"
   },
   "checks": {
    "format": 1,
    "unit": "checks",
    "status": "pass",
-   "why": "1 ran",
-   "date": "2027-01-01T01:55:29Z",
-   "fingerprint": "622337e72ff87d6d566bedea78209cf2420a12ac4a46bef83d889d23c960c12e",
-   "shellCommit": "c009eb7cd55048a3ec6a1345b0fde4be4d57ea36",
-   "moduleCommit": "081e84077c8bb531f31f5a1ea694e0e347aeadc2",
+   "why": "2 ran",
+   "date": "2027-01-01T20:18:15Z",
+   "fingerprint": "cb804e20131bf445d48f2822e9ea06b2a922d8cdb1c865a5bba2dcf9de7a5239",
+   "shellCommit": "c5c63c4873e283a608cbfbb234713e2d4c1c6112",
+   "moduleCommit": "b11110978cf83575f8f7366b0be7a03093ff853d",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "7cdd12f95c8f"
+   "dependencies": "5ef89f8600b5"
   },
   "golden": {
    "format": 1,
    "unit": "golden",
    "status": "pass",
    "why": "1 view(s) as stored",
-   "date": "2027-01-01T01:55:29Z",
-   "fingerprint": "622337e72ff87d6d566bedea78209cf2420a12ac4a46bef83d889d23c960c12e",
-   "shellCommit": "c009eb7cd55048a3ec6a1345b0fde4be4d57ea36",
-   "moduleCommit": "081e84077c8bb531f31f5a1ea694e0e347aeadc2",
+   "date": "2027-01-01T20:18:15Z",
+   "fingerprint": "cb804e20131bf445d48f2822e9ea06b2a922d8cdb1c865a5bba2dcf9de7a5239",
+   "shellCommit": "c5c63c4873e283a608cbfbb234713e2d4c1c6112",
+   "moduleCommit": "b11110978cf83575f8f7366b0be7a03093ff853d",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "7cdd12f95c8f"
+   "dependencies": "5ef89f8600b5"
   },
   "links": {
    "format": 1,
    "unit": "links",
    "status": "pass",
    "why": "5 pages (built-in check: relative paths; no anchors, no outside hosts)",
-   "date": "2027-01-01T01:55:29Z",
-   "fingerprint": "622337e72ff87d6d566bedea78209cf2420a12ac4a46bef83d889d23c960c12e",
-   "shellCommit": "c009eb7cd55048a3ec6a1345b0fde4be4d57ea36",
-   "moduleCommit": "081e84077c8bb531f31f5a1ea694e0e347aeadc2",
+   "date": "2027-01-01T20:18:15Z",
+   "fingerprint": "cb804e20131bf445d48f2822e9ea06b2a922d8cdb1c865a5bba2dcf9de7a5239",
+   "shellCommit": "c5c63c4873e283a608cbfbb234713e2d4c1c6112",
+   "moduleCommit": "b11110978cf83575f8f7366b0be7a03093ff853d",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "7cdd12f95c8f"
+   "dependencies": "5ef89f8600b5"
   },
   "rust": {
    "format": 1,
    "unit": "rust",
    "status": "skipped",
    "why": "--no-rust",
-   "date": "2027-01-01T01:38:29Z",
-   "fingerprint": "622337e72ff87d6d566bedea78209cf2420a12ac4a46bef83d889d23c960c12e",
-   "shellCommit": "c009eb7cd55048a3ec6a1345b0fde4be4d57ea36",
-   "moduleCommit": "081e84077c8bb531f31f5a1ea694e0e347aeadc2",
+   "date": "2027-01-01T20:18:15Z",
+   "fingerprint": "cb804e20131bf445d48f2822e9ea06b2a922d8cdb1c865a5bba2dcf9de7a5239",
+   "shellCommit": "c5c63c4873e283a608cbfbb234713e2d4c1c6112",
+   "moduleCommit": "b11110978cf83575f8f7366b0be7a03093ff853d",
    "tools": {
     "node": "24.11",
     "chrome": "159",
     "vite": "8.3.8"
    },
-   "dependencies": "7cdd12f95c8f"
+   "dependencies": "5ef89f8600b5"
   }
  },
  "sets": {
-  "7cdd12f95c8f": [
+  "5ef89f8600b5": [
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/complexity-baseline.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/workflows/complexity.yml",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/.github/workflows/test.yml",
@@ -111,6 +111,7 @@
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/build.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/examples/use_it.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/connection.rs",
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/follower.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/http.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/lib.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/mqtt.rs",
@@ -118,6 +119,7 @@
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/parameters.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/plugin.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/published.rs",
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/receipt_route.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/receiver.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/registrar.rs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/rust/src/signal.rs",
@@ -126,9 +128,11 @@
    "SUB MODULE - NMOS-IS-07.WBSps.ca/test/golden/discovery-nmos-is-07.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/test/module-test.json",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/test/page.test.mjs",
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/test/receipts.test.mjs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/test/run.mjs",
    "SUB MODULE - NMOS-IS-07.WBSps.ca/web/index.ts",
-   "SUB MODULE - NMOS-IS-07.WBSps.ca/web/is07.css"
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/web/is07.css",
+   "SUB MODULE - NMOS-IS-07.WBSps.ca/web/receipts.ts"
   ]
  }
 }
