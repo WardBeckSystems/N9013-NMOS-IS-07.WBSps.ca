@@ -154,14 +154,15 @@ pub fn run() {
         // The registry only grows: a new count means new parameters, each a tally from now on.
         let count = wbs_plugin::params::count();
         if count != declared_count {
-            for entry in wbs_plugin::params::all() {
+            // the same tree as every control protocol: the modules' parameters, never a protocol's own
+            for entry in wbs_plugin::params::served() {
                 if !known.contains(&entry.param.path) {
                     publish(&entry, &mut known);
                 }
             }
             declared_count = count;
         }
-        let (now, changed) = wbs_plugin::params::since(rev);
+        let (now, changed) = wbs_plugin::params::since_served(rev);
         for change in changed {
             // The first value of a parameter is its tally at once; later a parameter with a tally of its own waits.
             if change.param.own_tally && known.contains(&change.param.path) {
