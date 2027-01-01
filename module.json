@@ -87,6 +87,25 @@
         "PUSH × to let the sender go.",
         "WATCH the lines go away."
       ]
+    },
+    {
+      "model": "N9013",
+      "name": "NMOS IS-07 Publish",
+      "foot": "IS-07 PUBLISH",
+      "does": "WHICH TALLIES THE NODE LISTS ON NMOS",
+      "view": "discovery",
+      "archive": null,
+      "from": null,
+      "core": { "repo": "WardBeckSystems/N9013-NMOS-IS-07.WBSps.ca", "path": "rust/src", "crate": "wbs-is07" },
+      "engine": { "plugin": "is07", "device": "node" },
+      "io": { "in": "data", "out": "data" },
+      "guide": [
+        "PUSH › on a group to see its tallies.",
+        "PUSH OFF on a tally.",
+        "WATCH the key say ON: it is listed.",
+        "PUSH ‹ to go back to the groups.",
+        "WATCH PUB count the tallies that are listed."
+      ]
     }
   ]
 }
