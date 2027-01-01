@@ -94,10 +94,16 @@
           "sign": "A tally is not in the list of the NMOS controller.",
           "cause": "The Tap publishes only the groups that were switched on.",
           "remedy": "Look for the IS-07 PUBLISH module at the end of the tab. Push the key of the group there until it says ON."
+        },
+        {
+          "sign": "RECEIPTS shows a receiver with NOT RECEIVED or LOST.",
+          "cause": "The receiver did not confirm the last value of a tally within the wait, or its connection stopped without a close.",
+          "remedy": "Look at the device: its power, its network and what it shows. Push × on the line only when the device is gone for good."
         }
       ],
       "notes": [
-        "IS-07 PUBLISH shows only when the Tap starts with WBS_IS07_PUBLISH=asked. Without that setting, all tallies are published."
+        "IS-07 PUBLISH shows only when the Tap starts with WBS_IS07_PUBLISH=asked. Without that setting, all tallies are published.",
+        "A RECEIPTS module comes in when a tally has a receiver that the Tap knows, such as a tally lamp or a WebSocket receiver. It lists each receiver that did not confirm the last value, and counts the tallies that are RECEIVED, WAITING, NOT RECEIVED and SENT ONLY. Push × on a line to take away a receiver that will not come back."
       ]
     },
     {

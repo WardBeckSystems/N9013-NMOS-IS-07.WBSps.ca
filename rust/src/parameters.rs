@@ -17,10 +17,62 @@
 //!
 //! Each change in the registry is a change here within 100 milliseconds. While somebody hears the tallies, the registry reads
 //! its modules at its quick rate.
+//!
+//! A parameter marked `own_tally` has two writers: its module sets the tally at once (the on-air tallies of the
+//! FADERS, XTM issue 401), and the registry reads the same value a little later. So the registry value of such a
+//! parameter is written only when it differs from the tally and the tally did not change for `QUIET_SECONDS`. The
+//! module is then never set back by an older read, and a store that lost the tally (a restart of this process) gets it
+//! again from the registry.
 
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::time::Duration;
 use wbs_plugin::params::{Entry, Kind, Parameter};
+
+/// The time that the tally of an `own_tally` parameter must be quiet before the registry value is written, seconds.
+const QUIET_SECONDS: f64 = 1.0;
+
+/// What to do with the registry value of an `own_tally` parameter.
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// The tally says the same: nothing to write.
+    Same,
+    /// The tally is not there, or it differs and was quiet: write the registry value.
+    Write,
+    /// The tally changed a moment ago: its module may know more than the registry. Look again later.
+    Wait,
+}
+
+/// Decides for one `own_tally` parameter: `tally` is the value and the time of the last change of its tally (None:
+/// no tally), `value` what the registry read, `now` the time, seconds.
+fn verdict(tally: Option<(&Value, f64)>, value: &Value, now: f64) -> Verdict {
+    match tally {
+        None => Verdict::Write,
+        Some((shown, _)) if shown == value => Verdict::Same,
+        Some((_, changed_at)) if now - changed_at >= QUIET_SECONDS => Verdict::Write,
+        Some(_) => Verdict::Wait,
+    }
+}
+
+/// Writes the registry values that wait in `waiting`, each when its verdict says so.
+///
+/// Why: run() calls it on each pass, so a value that had to wait is written about a second after the tally went quiet.
+fn settle(waiting: &mut HashMap<String, Entry>, known: &mut std::collections::HashSet<String>, now: f64) {
+    waiting.retain(|path, entry| {
+        if entry.value.is_null() {
+            return false;
+        }
+        let shown = crate::state().lock().unwrap().tallies.get(path).map(|tally| (tally.value.clone(), tally.at));
+        match verdict(shown.as_ref().map(|(value, changed_at)| (value, *changed_at)), &entry.value, now) {
+            Verdict::Wait => true,
+            Verdict::Same => false,
+            Verdict::Write => {
+                publish(entry, known);
+                false
+            }
+        }
+    });
+}
 
 /// Gives the (event type, /type) of a parameter, or None for an action.
 ///
@@ -69,6 +121,10 @@ fn publish(entry: &Entry, known: &mut std::collections::HashSet<String>) {
     let first_time = known.insert(entry.param.path.clone());
     if first_time {
         crate::typed(&entry.param.path, event_type, type_json);
+        // Its module set the tally already: the empty value of the start must not write over it.
+        if entry.param.own_tally && entry.value.is_null() && crate::state().lock().unwrap().tallies.contains_key(&entry.param.path) {
+            return;
+        }
     }
     let value = if !entry.value.is_null() {
         entry.value.clone()
@@ -90,6 +146,7 @@ pub fn run() {
     let mut rev = 0;
     let mut known = std::collections::HashSet::new();
     let mut declared_count = 0;
+    let mut waiting: HashMap<String, Entry> = HashMap::new();
     while !wbs_common::is_shutting_down() {
         if crate::listened() {
             wbs_plugin::params::want();
@@ -107,8 +164,14 @@ pub fn run() {
         }
         let (now, changed) = wbs_plugin::params::since_served(rev);
         for change in changed {
-            publish(&change, &mut known);
+            // The first value of a parameter is its tally at once; later a parameter with a tally of its own waits.
+            if change.param.own_tally && known.contains(&change.param.path) {
+                waiting.insert(change.param.path.clone(), change);
+            } else {
+                publish(&change, &mut known);
+            }
         }
+        settle(&mut waiting, &mut known, wbs_common::now_seconds());
         rev = now;
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -142,6 +205,43 @@ mod tests {
         assert_eq!(tally.event_type(), "number");
         assert_eq!(tally.state()["payload"], json!({"value": -1250, "scale": 100}));
         assert_eq!(tally.type_json()["unit"], "dB");
+    }
+
+    #[test]
+    fn the_registry_value_of_a_parameter_with_its_own_tally_waits_until_the_tally_is_quiet() {
+        let (on, off) = (json!(true), json!(false));
+        assert_eq!(verdict(None, &on, 100.0), Verdict::Write, "a store without the tally gets it from the registry");
+        assert_eq!(verdict(Some((&on, 99.9)), &on, 100.0), Verdict::Same);
+        assert_eq!(verdict(Some((&on, 99.9)), &off, 100.0), Verdict::Wait, "the module changed it a moment ago: an older read must not set it back");
+        assert_eq!(verdict(Some((&on, 99.0)), &off, 100.0), Verdict::Write);
+
+        let parameter = Parameter::boolean("t", "t9/1/on_air", "T 1 · ON AIR").own_tally();
+        let mut known = std::collections::HashSet::new();
+        // The module sets its tally before the registry has read anything: the empty value does not write over it.
+        assert!(crate::set(&parameter.path, &parameter.label, "T", json!(true), "tap"));
+        publish(&Entry { param: parameter.clone(), value: Value::Null, rev: 0 }, &mut known);
+        let shown = || crate::state().lock().unwrap().tallies.get("t9/1/on_air").map(|tally| tally.value.clone());
+        assert_eq!(shown(), Some(json!(true)));
+        // A quick on, off, on of the module; the registry read "off" between them. That read waits, and is dropped
+        // when the next read says what the tally says.
+        crate::set(&parameter.path, &parameter.label, "T", json!(false), "tap");
+        crate::set(&parameter.path, &parameter.label, "T", json!(true), "tap");
+        let now = wbs_common::now_seconds();
+        let mut waiting = HashMap::from([(parameter.path.clone(), Entry { param: parameter.clone(), value: json!(false), rev: 1 })]);
+        settle(&mut waiting, &mut known, now);
+        assert_eq!((waiting.len(), shown()), (1, Some(json!(true))), "the older read is not written");
+        waiting.insert(parameter.path.clone(), Entry { param: parameter.clone(), value: json!(true), rev: 2 });
+        settle(&mut waiting, &mut known, now);
+        assert!(waiting.is_empty());
+        // The tally is quiet and the registry still says another value: the registry wins (it repairs the tally).
+        waiting.insert(parameter.path.clone(), Entry { param: parameter.clone(), value: json!(false), rev: 3 });
+        settle(&mut waiting, &mut known, now + QUIET_SECONDS + 0.5);
+        assert_eq!((waiting.len(), shown()), (0, Some(json!(false))));
+        // An emptied store (this process started again) fills again from the registry.
+        crate::state().lock().unwrap().tallies.remove("t9/1/on_air");
+        waiting.insert(parameter.path.clone(), Entry { param: parameter, value: json!(true), rev: 4 });
+        settle(&mut waiting, &mut known, now);
+        assert_eq!(shown(), Some(json!(true)));
     }
 
     #[test]

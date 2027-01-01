@@ -50,7 +50,9 @@ impl Published {
     /// Tells if a tally is listed. Why: every NMOS listing, the registrar and MQTT (Message Queuing Telemetry
     /// Transport) ask this one function.
     pub fn includes(&self, tally: &Tally) -> bool {
-        self.mode == Mode::All || self.entries.contains(&tally.group) || self.entries.contains(&tally.path)
+        // A receipt tally (XTM (Ward-Beck XTM console) issue 451) has the group of its tally; one whose tally is listed
+        // by its path is listed with it.
+        self.mode == Mode::All || self.entries.contains(&tally.group) || self.entries.contains(&tally.path) || wbs_tally::receipts::base_path(&tally.path).is_some_and(|base| self.entries.contains(base))
     }
 
     /// Gives `{mode, entries}`, the entries in order. Why: GET /api/is07 and the POST reply show it.
@@ -163,6 +165,16 @@ pub fn change(publish: &[String], unpublish: &[String]) -> Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_receipt_is_listed_like_its_tally() {
+        let tally = |path: &str, group: &str| crate::from_json(&json!({"path": path, "group": group})).unwrap();
+        let asked = Published { mode: Mode::Asked, entries: ["TALLY".to_string(), "faders/3/level".to_string()].into() };
+        assert!(asked.includes(&tally("tally/lamp/3/colour/received", "TALLY")), "by the group of its tally");
+        assert!(asked.includes(&tally("faders/3/level/received/lamp-1", "FADERS")), "by the path of its tally");
+        assert!(asked.includes(&tally("faders/3/level/received", "FADERS")));
+        assert!(!asked.includes(&tally("faders/4/level/received", "FADERS")));
+    }
 
     #[test]
     fn the_default_is_all_and_asked_is_a_word() {

@@ -328,17 +328,46 @@ mod tests {
         assert!(sources_text.contains(&source_id));
         let (mut socket, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}{WEBSOCKET_PATH}")).unwrap();
         socket.send(Message::text(json!({"command": "subscription", "sources": [source_id]}).to_string())).unwrap();
-        let first: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        // A ping follows each batch of states (follower.rs). The client answers it by itself at its next read.
+        let mut pings = 0;
+        let mut next_text = |socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>| loop {
+            match socket.read().unwrap() {
+                Message::Text(text) => break text.to_string(),
+                Message::Ping(_) => pings += 1,
+                _ => {}
+            }
+        };
+        let first: Value = serde_json::from_str(&next_text(&mut socket)).unwrap();
         assert_eq!(first["payload"]["value"], false);
         std::thread::sleep(Duration::from_millis(150));
         crate::set("test/wire/ON", "WIRE ON", "TEST", json!(true), "xtm");
-        let next: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        let next: Value = serde_json::from_str(&next_text(&mut socket)).unwrap();
         assert_eq!(next["message_type"], "state");
         assert_eq!(next["identity"]["source_id"], source_id.as_str());
         assert_eq!(next["payload"]["value"], true);
         socket.send(Message::text(r#"{"command": "health", "timestamp": "5:0"}"#)).unwrap();
-        let health: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
+        let health: Value = serde_json::from_str(&next_text(&mut socket)).unwrap();
         assert_eq!(health["message_type"], "health");
+        // The pongs went back with these reads: the change is received, as `taken`, by this connection.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let receiver_of = || crate::receipts::receipts(Some("test/wire/ON"))["tallies"][0]["receivers"][0].clone();
+        while receiver_of()["state"] != "received" && std::time::Instant::now() < deadline {
+            let _ = socket.send(Message::text(r#"{"command": "health", "timestamp": "6:0"}"#));
+            let _ = next_text(&mut socket);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let receiver = receiver_of();
+        assert_eq!((&receiver["state"], &receiver["proof"], &receiver["value"]), (&json!("received"), &json!("taken"), &json!(true)), "{receiver}");
+        assert!(receiver["name"].as_str().unwrap().starts_with("websocket-127-0-0-1"));
+        assert!(pings >= 2, "a ping after the first state and one after the change: {pings}");
+        // A close message leaves the book.
+        socket.close(None).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !crate::receipts::receipts(Some("test/wire/ON"))["tallies"].as_array().unwrap().is_empty() && std::time::Instant::now() < deadline {
+            let _ = socket.read();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(crate::receipts::receipts(Some("test/wire/ON"))["tallies"].as_array().unwrap().is_empty(), "the receiver left");
 
     }
 }
